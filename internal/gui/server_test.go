@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -83,7 +84,9 @@ func TestProviderAndEnvAPIsWriteConfigWithoutLeakingValue(t *testing.T) {
 
 	info, err := os.Stat(config.EnvFilePath())
 	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0600), info.Mode().Perm())
+	if runtime.GOOS != "windows" {
+		assert.Equal(t, os.FileMode(0600), info.Mode().Perm())
+	}
 	values, err := config.ParseEnvFile(config.EnvFilePath())
 	require.NoError(t, err)
 	assert.Equal(t, "fake-token", values["ZHIPU_APIKEY"])
@@ -489,6 +492,7 @@ func isolatedHome(t *testing.T) string {
 	origDir, err := os.Getwd()
 	require.NoError(t, err)
 	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
 	t.Setenv("WEB_TOOLS_CONFIG", "")
 	t.Setenv("WEB_TOOLS_ENV", "")
 	require.NoError(t, os.Chdir(dir))

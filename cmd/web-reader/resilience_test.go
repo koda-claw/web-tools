@@ -21,7 +21,9 @@ type readerTestTransport func(*http.Request) (*http.Response, error)
 func (f readerTestTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestReaderCommandTimeoutUsesConfigUnlessExplicit(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("WEB_TOOLS_CONFIG", "")
 	t.Setenv("WEB_TOOLS_ENV", "")
 	t.Setenv("WEB_READER_TIMEOUT", "42")

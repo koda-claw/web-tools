@@ -1,6 +1,7 @@
 package config
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -8,7 +9,7 @@ import (
 
 func TestExpandHome(t *testing.T) {
 	result := expandHome("~/foo/bar")
-	assert.Contains(t, result, "foo/bar")
+	assert.Contains(t, result, filepath.Join("foo", "bar"))
 	assert.NotContains(t, result, "~")
 }
 

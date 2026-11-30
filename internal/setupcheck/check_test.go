@@ -64,6 +64,7 @@ func tempHome(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
 	t.Setenv("WEB_TOOLS_CONFIG", "")
 	origDir, err := os.Getwd()
 	require.NoError(t, err)

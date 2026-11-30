@@ -144,6 +144,7 @@ func TestLoad_LocalOverridesUser(t *testing.T) {
 
 	// Override HOME to point to temp dir
 	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
 
 	// Create local config that overrides
 	os.WriteFile("web-tools.json", []byte(`{
@@ -307,6 +308,7 @@ func TestLoad_UserEnvFileProvidesAuthAndConfigEnv(t *testing.T) {
 	os.Chdir(dir)
 	defer os.Chdir(origDir)
 	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
 	unsetEnvForTest(t, "ZHIPU_APIKEY")
 	unsetEnvForTest(t, "SEARXNG_URL")
 
@@ -327,6 +329,7 @@ func TestLoad_EnvFileDoesNotOverrideShellEnv(t *testing.T) {
 	os.Chdir(dir)
 	defer os.Chdir(origDir)
 	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
 	t.Setenv("SEARXNG_URL", "http://shell:7777")
 
 	userEnv := filepath.Join(dir, ".config", "web-tools", ".env")
@@ -345,6 +348,7 @@ func TestLoad_WebToolsConfigStillOverridesEnvFileConfigFields(t *testing.T) {
 	os.Chdir(dir)
 	defer os.Chdir(origDir)
 	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
 	unsetEnvForTest(t, "SEARXNG_URL")
 
 	userEnv := filepath.Join(dir, ".config", "web-tools", ".env")
@@ -366,6 +370,7 @@ func TestLoad_InvalidEnvFileReturnsError(t *testing.T) {
 	os.Chdir(dir)
 	defer os.Chdir(origDir)
 	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
 
 	userEnv := filepath.Join(dir, ".config", "web-tools", ".env")
 	assert.NoError(t, os.MkdirAll(filepath.Dir(userEnv), 0755))

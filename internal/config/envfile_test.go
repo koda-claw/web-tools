@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -61,7 +62,10 @@ func TestWriteEnvValueCreatesFileWith0600(t *testing.T) {
 	assert.Equal(t, "abc123", values["ZHIPU_APIKEY"])
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0600), info.Mode().Perm())
+	// Windows 的 FileMode 不表示 NTFS ACL；仅在 Unix 上断言权限位。
+	if runtime.GOOS != "windows" {
+		assert.Equal(t, os.FileMode(0600), info.Mode().Perm())
+	}
 }
 
 func TestWriteEnvValueRefusesOverwriteUnlessForced(t *testing.T) {
@@ -80,6 +84,7 @@ func TestWriteEnvValueRefusesOverwriteUnlessForced(t *testing.T) {
 func TestLoadEnvFilesDoesNotOverrideStartupEnv(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
 	t.Setenv("ZHIPU_APIKEY", "shell-value")
 	userEnv := filepath.Join(dir, ".config", "web-tools", ".env")
 	require.NoError(t, os.MkdirAll(filepath.Dir(userEnv), 0755))
@@ -94,6 +99,7 @@ func TestLoadEnvFilesDoesNotOverrideStartupEnv(t *testing.T) {
 func TestLoadEnvFilesExplicitOverridesUserFileButNotStartupEnv(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
 	unsetEnvForTest(t, "ZHIPU_APIKEY")
 	unsetEnvForTest(t, "USER_ONLY")
 	userEnv := filepath.Join(dir, ".config", "web-tools", ".env")
