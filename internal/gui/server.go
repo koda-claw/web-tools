@@ -18,7 +18,6 @@ import (
 	apperrors "github.com/koda-claw/web-tools/internal/errors"
 	"github.com/koda-claw/web-tools/internal/metrics"
 	"github.com/koda-claw/web-tools/internal/provider"
-	mcpprovider "github.com/koda-claw/web-tools/internal/provider/mcp"
 	"github.com/koda-claw/web-tools/internal/reader"
 	"github.com/koda-claw/web-tools/internal/search"
 	"github.com/koda-claw/web-tools/internal/setupcheck"
@@ -289,16 +288,22 @@ func (s *Server) handleTestSearch(w http.ResponseWriter, r *http.Request) {
 		resp *search.SearchResponse
 		err  error
 	}
+	// 旧引擎可能不响应取消，handler 仍需要按时返回。
 	ch := make(chan result, 1)
 	go func() {
-		resp, err := search.NewSearchWithConfig(*cfg).Do(req.Query, opts)
+		resp, err := search.NewSearchWithConfig(*cfg).DoContext(ctx, req.Query, opts)
 		ch <- result{resp: resp, err: err}
 	}()
 	select {
 	case <-ctx.Done():
-		recordErr = apperrors.NewNetworkError("search test timed out", ctx.Err().Error(), nil, []string{"try a smaller timeout or provider=auto"})
+		recordErr = guiTestContextError("search", ctx.Err())
 		writeError(w, recordErr)
 	case res := <-ch:
+		if err := ctx.Err(); err != nil {
+			recordErr = guiTestContextError("search", err)
+			writeError(w, recordErr)
+			return
+		}
 		if res.err != nil {
 			recordErr = res.err
 			writeError(w, recordErr)
@@ -345,9 +350,15 @@ func (s *Server) handleTestReader(w http.ResponseWriter, r *http.Request) {
 		writeError(w, recordErr)
 		return
 	}
-	if req.TimeoutMS > 0 {
-		cfg.Reader.DefaultTimeout = int(timeoutFromMS(req.TimeoutMS, 20*time.Second).Seconds())
+	defaultTimeout := cfg.Reader.DefaultTimeout
+	if defaultTimeout <= 0 {
+		defaultTimeout = config.DefaultTimeout
 	}
+	timeout := timeoutFromMS(req.TimeoutMS, time.Duration(defaultTimeout)*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	defer cancel()
+	// 向上取整以免后端的整秒超时早于 GUI 的毫秒级预算。
+	cfg.Reader.DefaultTimeout = int((timeout + time.Second - 1) / time.Second)
 	providerID := req.Provider
 	if providerID == "" {
 		providerID = "auto"
@@ -358,13 +369,25 @@ func (s *Server) handleTestReader(w http.ResponseWriter, r *http.Request) {
 		writeError(w, recordErr)
 		return
 	}
-	body, err := s.runGUIReaderProviders(input, *cfg, selection, &metric)
+	body, err := s.runGUIReaderProviders(ctx, input, *cfg, selection, &metric)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		recordErr = guiTestContextError("reader", ctxErr)
+		writeError(w, recordErr)
+		return
+	}
 	if err != nil {
 		recordErr = err
 		writeError(w, recordErr)
 		return
 	}
 	writeJSON(w, http.StatusOK, body)
+}
+
+func guiTestContextError(operation string, err error) error {
+	if err == context.DeadlineExceeded {
+		return apperrors.NewNetworkError(operation+" test timed out", err.Error(), nil, []string{"increase the timeout or try another provider"})
+	}
+	return apperrors.NewNetworkError(operation+" test canceled", err.Error(), nil, nil)
 }
 
 func selectGUIReaderProvider(cfg config.Config, requested string) (provider.Provider, error) {
@@ -408,57 +431,54 @@ func selectGUIReaderProviders(cfg config.Config, requested string) (guiReaderPro
 		if err != nil {
 			return guiReaderProviderSelection{}, err
 		}
-		if selected.ID != "builtin-reader" && selected.Config.Type != "mcp" {
+		if selected.ID != "builtin-reader" && selected.Config.Type != "mcp" && selected.Config.Type != "deepseek" {
 			return guiReaderProviderSelection{}, apperrors.NewInputError(
 				"reader provider is not implemented in GUI",
 				fmt.Sprintf("provider %q uses unsupported type %q", requested, selected.Config.Type),
-				[]string{"use builtin-reader", "use a provider with type mcp"},
+				[]string{"use builtin-reader or a provider with type mcp or deepseek"},
 			)
 		}
 		return guiReaderProviderSelection{providers: []provider.Provider{selected}}, nil
 	}
 }
 
-func (s *Server) runGUIReaderProviders(input *reader.Input, cfg config.Config, selection guiReaderProviderSelection, metric *metrics.Event) (map[string]any, error) {
-	var lastErr error
-	var lastLowQuality map[string]any
-	for idx, selected := range selection.providers {
-		body, err := s.runGUIReaderProvider(input, cfg, selected)
-		if err != nil {
-			lastErr = err
-			if selection.auto && idx < len(selection.providers)-1 && reader.ShouldProviderFallbackError(err) {
-				continue
-			}
-			return nil, err
-		}
-		result, _ := body["result"].(map[string]any)
-		quality, _ := result["quality"].(guiQualityInfo)
-		if selection.auto && idx < len(selection.providers)-1 && quality.NeedsFallback {
-			lastLowQuality = body
-			continue
-		}
-		applyGUIReaderMetric(metric, result)
-		return body, nil
+func (s *Server) runGUIReaderProviders(ctx context.Context, input *reader.Input, cfg config.Config, selection guiReaderProviderSelection, metric *metrics.Event) (map[string]any, error) {
+	body, degraded, err := reader.RunProviderChain(ctx, selection.providers, selection.auto,
+		func(ctx context.Context, selected provider.Provider) (map[string]any, error) {
+			return s.runGUIReaderProvider(ctx, input, cfg, selected)
+		},
+		func(body map[string]any) reader.ProviderReadQuality {
+			result, _ := body["result"].(map[string]any)
+			quality, _ := result["quality"].(guiQualityInfo)
+			content, _ := result["content"].(string)
+			return reader.ProviderReadQuality{Usable: strings.TrimSpace(content) != "", NeedsFallback: quality.NeedsFallback, WordCount: quality.WordCount}
+		}, nil)
+	if err != nil {
+		return nil, err
 	}
-	if lastLowQuality != nil {
-		if result, ok := lastLowQuality["result"].(map[string]any); ok {
-			applyGUIReaderMetric(metric, result)
+	result, _ := body["result"].(map[string]any)
+	if degraded {
+		metadata, _ := result["metadata"].(map[string]string)
+		if metadata == nil {
+			metadata = make(map[string]string)
+			result["metadata"] = metadata
 		}
-		return lastLowQuality, nil
+		metadata["fallback_status"] = "degraded"
 	}
-	return nil, lastErr
+	applyGUIReaderMetric(metric, result)
+	return body, nil
 }
 
-func (s *Server) runGUIReaderProvider(input *reader.Input, cfg config.Config, selected provider.Provider) (map[string]any, error) {
+func (s *Server) runGUIReaderProvider(ctx context.Context, input *reader.Input, cfg config.Config, selected provider.Provider) (map[string]any, error) {
 	if selected.ID == "builtin-reader" {
-		return s.runBuiltinReaderTest(input, cfg, selected)
+		return s.runBuiltinReaderTest(ctx, input, cfg, selected)
 	}
-	return s.runProviderReaderTest(input, cfg, selected)
+	return s.runProviderReaderTest(ctx, input, cfg, selected)
 }
 
-func (s *Server) runBuiltinReaderTest(input *reader.Input, cfg config.Config, selected provider.Provider) (map[string]any, error) {
+func (s *Server) runBuiltinReaderTest(ctx context.Context, input *reader.Input, cfg config.Config, selected provider.Provider) (map[string]any, error) {
 	fetcher := reader.NewFetcher(cfg.Reader)
-	fetchResult, err := fetcher.Fetch(input.URL.String())
+	fetchResult, err := fetcher.FetchContext(ctx, input.URL.String())
 	if err != nil {
 		return nil, err
 	}
@@ -487,9 +507,8 @@ func (s *Server) runBuiltinReaderTest(input *reader.Input, cfg config.Config, se
 	}, nil
 }
 
-func (s *Server) runProviderReaderTest(input *reader.Input, cfg config.Config, selected provider.Provider) (map[string]any, error) {
-	client := mcpprovider.NewClient(selected.Config, os.Getenv(selected.Config.AuthEnv))
-	result, err := client.Read(context.Background(), input.URL.String())
+func (s *Server) runProviderReaderTest(ctx context.Context, input *reader.Input, cfg config.Config, selected provider.Provider) (map[string]any, error) {
+	result, err := reader.ReadWithProvider(ctx, selected, input.URL.String(), cfg.Reader.DefaultTimeout)
 	if err != nil {
 		return nil, err
 	}

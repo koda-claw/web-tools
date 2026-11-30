@@ -64,12 +64,16 @@ flowchart TB
     Registry --> BuiltinSearch["builtin search providers\nsearxng / duckduckgo / bing / baidu / sogou"]
     Registry --> BuiltinReader["builtin-reader\nfetch + readability + cache + browser fallback"]
     Registry --> MCPAdapter["mcp adapter\nStreamable HTTP + SSE + JSON-RPC"]
-    Registry --> FutureAdapters["future adapters\nhttp / exec"]
+    Registry --> DeepSeekAdapter["deepseek adapter\nHTTPS JSON + Bearer"]
+    Registry --> FutureAdapters["future adapters\ngeneric http / exec"]
 
-    BuiltinSearch --> SearchJSON["SearchResponse JSON\nengine + provider + results"]
+    DeepSeekAdapter --> DeepSeekAPI["DeepSeek Search and Fetch APIs / compatible New API gateway"]
+    DeepSeekAdapter --> SearchJSON["SearchResponse JSON\nengine + provider + results"]
+    BuiltinSearch --> SearchJSON
     MCPAdapter --> SearchJSON
     BuiltinReader --> ReaderJSON["PipelineResult JSON\nquality + metadata"]
     MCPAdapter --> ReaderJSON
+    DeepSeekAdapter --> ReaderJSON
 
     MCPAdapter --> BigModel["BigModel/Zhipu MCP\nweb_search_prime / webReader"]
     FutureAdapters --> External["Tavily / Exa / Brave / internal tools"]
@@ -146,9 +150,18 @@ type ReaderProvider interface {
 - `sogou`：search only，显式 provider，不在默认 auto chain；部分网络容易触发验证码。
 - `builtin-reader`：reader only，包含 HTTP fetch、readability、MarkItDown、cache、agent-browser fallback。
 
-### http
+### deepseek
 
-直接调用 HTTP API 的 provider，例如 Tavily、Exa、Brave。适合 API 形态稳定、无需 MCP 客户端协议的服务。
+已实现的专用 HTTPS JSON 适配器，不是通用 `http` 类型。官方直连 `deepseek` 使用 `DEEPSEEK_API_KEY`，分别通过 `/v1/tools/search` 和 `/v1/tools/fetch` 执行 `search` 与 `reader`。兼容的 New API 网关可以配置另一个 provider ID `deepseek-newapi`，同样使用 `type: deepseek`，但将 `search.url` 和 `reader.url` 指向网关的完整 HTTPS endpoint，并使用 `NEWAPI_API_KEY`。客户端不用提交 `model` 字段，网关按路由选用 `deepseek-search` 或 `deepseek-fetch`。
+
+- 不加入默认 auto 链。兼容旧网关配置；只声明 `search` 的 provider 不会自动启用 `reader`。
+- Search 复用搜索输出和域名过滤，HTTP 429 接入现有冷却机制。
+- Fetch 读取公开 HTTP(S) URL，将上游 Markdown 正文映射到 reader 输出，不支持本地文件或浏览器登录会话。
+- [使用与网关配置](../README.zh-CN.md#deepseek-search-api)。
+
+### http（通用，未实现）
+
+直接调用 HTTP API 的通用 provider，例如 Tavily、Exa、Brave。适合 API 形态稳定、无需 MCP 客户端协议的服务。
 
 要求：
 
@@ -686,8 +699,8 @@ Phase 3 已落地：
 - `internal/config` 支持顶层 `providers`、search/reader `default_provider` 和 `default_provider_chain`。
 - `web-tools doctor --json` 输出 provider 摘要和 auth configured 状态，不输出 token 值。
 - `internal/provider` 提供 registry、capability 检查、chain 解析、`enabled_if_env` 跳过和 attempt metadata。
-- `web-search --provider` 已支持 builtin providers 和 MCP search provider。
-- `web-reader --provider` 已支持 `builtin-reader` 和 MCP reader provider URL 输入。
+- `web-search --provider` 已支持 builtin providers、MCP search provider 和 DeepSeek Search 专用 adapter；官方直连与兼容 New API 网关均已完成 CLI smoke 验证。
+- `web-reader --provider` 已支持 `builtin-reader`、MCP reader，以及通过 DeepSeek Fetch 读取公开 URL。
 - `internal/provider/mcp` 已支持 Streamable HTTP response、SSE `data:` 解析、JSON-RPC envelope、`tools/call` 和 `content[0].text` JSON 字符串解析。
 - BigModel/Zhipu MCP 已通过 `ZHIPU_APIKEY` live smoke 验证。
 
@@ -702,6 +715,6 @@ Phase 3 已落地：
 | 是否支持 SSE MCP endpoint | 实测 BigModel Streamable HTTP 返回 `text/event-stream`，第一阶段必须支持 SSE event 解析；独立 `/sse` endpoint 仍留到后续。 |
 | 是否把 BigModel 放入默认 auto chain | 不默认加入；只有用户配置 `enabled_if_env` 且 env 存在时才加入。 |
 | 是否允许配置内直接写 API key | 不允许；只允许 `auth_env`，避免配置文件泄漏。 |
-| 是否马上实现 `http` provider 通用映射 DSL | 暂缓；先做 `mcp` 和 `exec` 的最小 adapter，HTTP provider 等明确目标服务后再定映射。 |
+| 是否实现 `http` provider 通用映射 DSL | 暂缓；已用专用 `deepseek` adapter 实现 HTTP JSON 搜索和抓取，通用 `http` 和 `exec` 留待实际需求。 |
 | Reader fallback 是否默认调用远程 provider | 不默认；先通过 mock 验证，再由配置显式开启。 |
 | `--provider` 与 `--engine` 冲突时如何处理 | 返回 structured input error，不做隐式优先级猜测。 |

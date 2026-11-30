@@ -13,7 +13,7 @@ provider 配置声明 + 稳定 adapter + CLI provider chain
 适合接入：
 
 - MCP Streamable HTTP 服务，例如 BigModel/Zhipu Search MCP、Reader MCP。
-- 未来 HTTP API 服务，例如 Tavily、Exa、Brave Search、企业内部搜索。
+- DeepSeek Search / Fetch HTTP JSON API：官方直连和兼容网关使用同一 `deepseek` provider 类型。Tavily、Exa、Brave Search 等其他 API 仍需独立适配。
 - 未来本地命令服务，例如已有的公司内部 CLI 或脚本。
 - 内置能力，例如 `searxng`、`duckduckgo`、`builtin-reader`。
 
@@ -90,7 +90,7 @@ Provider 配置位于顶层 `providers`：
 
 | 字段 | 必填 | 说明 |
 | --- | --- | --- |
-| `type` | 是 | `builtin`、`mcp`，未来可扩展为 `http`、`exec`。 |
+| `type` | 是 | 当前支持 `builtin`、`mcp`、`deepseek`；通用 `http` 和 `exec` 尚未实现。 |
 | `capabilities` | 是 | 至少包含 `search` 或 `reader`。 |
 | `auth_env` | 否 | 存放 token 的环境变量名。配置只能写 env 名，不能写 secret 值。 |
 | `enabled_if_env` | 否 | env 不存在时，`auto` chain 跳过该 provider。 |
@@ -184,6 +184,12 @@ web-tools web-reader "https://github.com/go-shiori/go-readability" --provider bi
 
 不要把 live provider 测试放进默认 CI。默认 CI 应依赖 mock MCP server，真实服务只作为显式验收。
 
+## DeepSeek Search / Fetch HTTP API 接入
+
+`deepseek` 是内置的官方直连 provider，读取 `DEEPSEEK_API_KEY`。兼容的 New API 网关可声明为另一个 `type: deepseek` 的 provider（例如 `deepseek-newapi`），设置 `auth_env` 和 `enabled_if_env` 为 `NEWAPI_API_KEY`。按所需能力声明 `capabilities`，给 `search.url` 和 `reader.url` 分别填写完整的 HTTPS `/v1/tools/search` 与 `/v1/tools/fetch` 地址。网关需要为调用令牌所属分组启用对应的 `deepseek-search` 或 `deepseek-fetch`；仅配置 Search 的网关不会自动启用 Fetch。完整示例见 [DeepSeek Search API](../README.zh-CN.md#deepseek-search-api)。
+
+这是专用适配器，不是通用 `http` 类型。遇到另一个请求或响应不兼容的 JSON API 时，应实现独立 adapter，而不是复用 `type: deepseek`。离线测试使用本地 mock，真实 API 通过显式 CLI smoke 单独验证，不进入默认 CI。
+
 ## 新增 Adapter 的代码位置
 
 通用 provider 抽象：
@@ -253,13 +259,7 @@ cmd/doctor/main.go
 
 ### 真实验收
 
-真实验收通过显式环境变量开启，不作为默认 CI 阻断：
-
-```bash
-WEB_TOOLS_LIVE_PROVIDER_TEST=provider-id PROVIDER_API_KEY=... go test ./...
-```
-
-也可以用 CLI smoke：
+真实验收通过显式 CLI smoke 执行，不进入默认 CI。先配置所需的环境变量，再只调用目标 provider 支持的能力：
 
 ```bash
 web-tools doctor --json

@@ -773,6 +773,14 @@ Update this section as tasks land.
 | Task 16 | Complete | Added BigModel/Zhipu MCP config docs using `ZHIPU_APIKEY`, README and skill guidance, and live smoke verification for search/read via `--provider bigmodel`. Verified with `go test ./...` and explicit live smoke. |
 | Post-Task 16 | Complete | Added `docs/provider-plugin-development-guide.md`, linked it from README, added Mermaid architecture/flow diagrams, and prepared v1.4.0 release notes. Verified with `go test ./...`, `go vet ./...`, `./scripts/smoke.sh`, and `git diff --check`. |
 
+## 后续 Provider 验收：DeepSeek Search
+
+- 已新增官方直连 `deepseek`，并实测同一适配器可通过 New API 网关使用 `deepseek-newapi`。网关路径为 `/v1/tools/search`，要求 `deepseek-search` 渠道对调用令牌所属分组可用。
+- 官方直连完成中文和限域英文 CLI 验收；网关完成英文限域 CLI 验收。默认 CI 使用离线测试，不调用真实服务。
+- 默认搜索链不变。网关按环境配置，不要求客户端使用网关，也不写入凭据。
+- 后续适配了 DeepSeek Fetch：`web-reader` 可直接使用 `deepseek`，或在现有 `deepseek-newapi` 中增加 `reader` 能力及 `/v1/tools/fetch` 地址。网关需单独放行 `deepseek-fetch`；默认读取链不变。配置见 [DeepSeek Search API](../README.zh-CN.md#deepseek-search-api)。
+- Fetch 的 CLI 实测：官方直连和 New API 网关均成功读取 `https://example.com/`，返回标题 `Example Domain` 与 133 词正文；对同一个 Go 教程 URL 则都遇到网络错误。公开 URL 也不保证抓取成功，结果取决于目标站点和服务侧网络。
+
 ## Phase 4: Agent 易用性迭代
 
 Phase 4 从“能用”转向“好用”，优先补齐 Agent 安装、配置和自检闭环。

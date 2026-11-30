@@ -269,11 +269,11 @@ Config file (optional): `~/.config/web-tools/config.json` or `./web-tools.json`
 
 CLI flags override config defaults when provided. `--format=html` is only available when extraction produced HTML; plain text and converted local files return a structured input error instead of generated wrapper HTML.
 
-`web-reader --json` includes a `quality` object with extraction score, word count, minimum word threshold, fallback recommendation, and reasons. Sparse extraction warnings are written to stderr so stdout remains machine-consumable. When `reader.default_provider_chain` includes a configured MCP reader such as `["builtin-reader", "bigmodel"]`, `--provider auto` tries the next provider if the built-in reader returns empty/low-quality content or a fallback-eligible fetch/extraction error.
+`web-reader --json` includes a `quality` object with extraction score, word count, minimum word threshold, fallback recommendation, and reasons. In a configured `auto` chain, sparse or failed extraction can trigger the next provider. If the chain cannot improve on a non-empty result, it preserves the best usable body with `metadata.fallback_status: "degraded"`; cancellation and non-fallback errors still fail. All URL reader attempts share one timeout. An explicit `--timeout` overrides the configured default.
 
 `web-search` keeps a short in-process result cache to avoid duplicate backend requests in GUI and library-style usage. Use `--no-cache` to bypass it. The cache is not persisted to disk and does not store queries in metrics.
 
-DuckDuckGo Lite rate-limit or anti-bot responses are surfaced as structured engine errors and retried briefly before auto mode falls back to the next configured provider. Bing/Baidu/Sogou explicit providers also pace requests and retry only temporary gateway/service failures once; captcha, 403, and 429 responses are returned as structured errors. A provider that is rate-limited enters a short in-process cooldown, so auto/custom chains skip it temporarily and use the next provider. When the cooldown expires, the next request probes it normally and clears the cooldown on success. Warnings stay on stderr so JSON stdout remains machine-consumable.
+DuckDuckGo Lite rate-limit or anti-bot responses are surfaced as structured engine errors and retried briefly before auto mode falls back to the next configured provider. Bing/Baidu/Sogou explicit providers also pace requests and retry only temporary gateway/service failures once; captcha, 403, and 429 responses are returned as structured errors. When a search is rate-limited, its upstream origin enters a short in-process cooldown. Auto/custom chains skip providers sharing that origin until the cooldown expires; other origins remain available. Warnings stay on stderr so JSON stdout remains machine-consumable.
 
 ### Provider configuration
 
@@ -287,6 +287,49 @@ The default no-key path stays local-first:
 search auto: searxng -> duckduckgo
 reader auto: builtin-reader
 ```
+
+### DeepSeek Search API
+
+`--provider deepseek` uses the official DeepSeek [Search and Fetch APIs](https://api-docs.deepseek.com/guides/search/) with `DEEPSEEK_API_KEY`. `web-search` calls `/v1/tools/search`; `web-reader` sends `POST /v1/tools/fetch` with a JSON body such as `{"url":"https://example.com/"}` and receives Markdown content. Use the default Markdown output or `--json` for structured CLI output. Direct calls are charged when they succeed and return search results or page content.
+
+```bash
+WEB_TOOLS_ENV="$PWD/.env" web-tools web-search "DeepSeek API docs" --provider deepseek --limit 5 --json
+WEB_TOOLS_ENV="$PWD/.env" web-tools web-reader "https://example.com/" --provider deepseek --json
+```
+
+#### Through a New API gateway
+
+Enable `deepseek-search` for search and `deepseek-fetch` for reading on a supported New API DeepSeek channel. Make the channel available to the caller's group and allow the corresponding names in any token model allowlist. Keep the official DeepSeek key on the gateway; use a New API-issued token as `NEWAPI_API_KEY` on the client.
+
+Merge this entry into the existing `providers` object in `./web-tools.json` (project only) or `~/.config/web-tools/config.json` (user-wide). Replace `newapi.example.com` with your trusted gateway. `NEWAPI_BASE_URL` is not read automatically: `search.url` and `reader.url` must be the full HTTPS endpoints without a duplicated `/v1` prefix.
+
+```json
+{
+  "providers": {
+    "deepseek-newapi": {
+      "type": "deepseek",
+      "auth_env": "NEWAPI_API_KEY",
+      "enabled_if_env": "NEWAPI_API_KEY",
+      "capabilities": ["search", "reader"],
+      "search": { "url": "https://newapi.example.com/v1/tools/search" },
+      "reader": { "url": "https://newapi.example.com/v1/tools/fetch" }
+    }
+  }
+}
+```
+
+```bash
+WEB_TOOLS_ENV="$PWD/.env" web-tools web-search "Go net/http package" --provider deepseek-newapi --limit 3 --json
+WEB_TOOLS_ENV="$PWD/.env" web-tools web-reader "https://example.com/" --provider deepseek-newapi --json
+```
+
+Existing search-only gateway configurations keep working. To enable Fetch, add `reader` to `capabilities` and set `reader.url`; enabling `deepseek-search` in New API does not enable `deepseek-fetch`.
+
+Store keys only in the environment or an env file. If they are in `~/.config/web-tools/.env` or already exported, omit `WEB_TOOLS_ENV`; a project-local `.env` requires it. For gateway errors, check the token on `401`, token access on `403`, and the channel and group assignment on a `503` reporting no available `deepseek-search` or `deepseek-fetch` channel.
+
+Search supports `--category general` only and limits of 1 to 50. The query must fit within 128 Unicode characters, including operators added by `--locale` and `--time-range`. The date filter uses UTC calendar dates, not hour-level precision. Fetch reads public HTTP(S) URLs as Markdown. It rejects `--browser`, `--session`, `--user-agent`, `--extract full`, and `--format html`; use `builtin-reader` for local files or browser login sessions. Neither provider joins either default auto chain. Select them explicitly; gateway pricing may differ from direct pricing.
+
+### BigModel/Zhipu MCP
 
 Optional MCP providers can be enabled through config. For BigModel/Zhipu:
 
@@ -425,8 +468,13 @@ cp -R skills/web-tools "$HOME/.agents/skills/"
 ```
 
 After installing the skill, ask the agent to use `web-tools` for web search,
-webpage reading, article extraction, or file-to-Markdown conversion. The skill
-contains the Agent research workflow.
+webpage reading, article extraction, or file-to-Markdown conversion. To use a
+configured New API gateway, ask the agent to search or read a public page with `deepseek-newapi`.
+The [`web-tools` skill](skills/web-tools/SKILL.md) documents provider selection
+without changing either default chain. To refresh an installed copy from
+this checkout, run `web-tools skill install --source ./skills/web-tools/SKILL.md --force`
+with `--dir` if you originally installed into a custom directory. Use a CLI build
+that includes the DeepSeek adapter.
 
 ## Provider Development
 
@@ -455,8 +503,10 @@ flowchart TB
     Doctor --> Registry
     Registry --> Builtins["builtin providers\nsearxng / duckduckgo / builtin-reader"]
     Registry --> MCP["MCP adapter\nStreamable HTTP + SSE + JSON-RPC"]
+    Registry --> DeepSeek["DeepSeek Search and Fetch\ndirect API or New API gateway"]
     MCP --> BigModel["BigModel/Zhipu MCP"]
     Builtins --> Output["stable JSON output"]
+    DeepSeek --> Output
     MCP --> Output
 ```
 

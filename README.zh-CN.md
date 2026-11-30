@@ -264,11 +264,11 @@ web-tools skill install --force
 
 CLI 参数会覆盖配置默认值。`--format=html` 只在提取结果里真的有 HTML 时可用；纯文本和本地转换文件不会被包装成假的 HTML，而是返回结构化 input error。
 
-`web-reader --json` 包含 `quality` 对象，包括提取评分、词数、最低词数阈值、是否建议 fallback 和原因。内容稀疏 warning 会写到 stderr，stdout 保持机器可读。当 `reader.default_provider_chain` 包含已配置的 MCP reader，例如 `["builtin-reader", "bigmodel"]` 时，`--provider auto` 会在内置 reader 返回空内容/低质量内容，或遇到适合 fallback 的抓取/提取错误时尝试下一个 provider。
+`web-reader --json` 包含 `quality` 对象，包括提取评分、词数、最低词数阈值、是否建议 fallback 和原因。配置了 `auto` 链路时，正文稀疏或出现可回退错误会尝试下一个 provider。若后续没有拿到更好的正文，保留此前最佳的可用正文，并标记 `metadata.fallback_status: "degraded"`。取消和不可回退的错误仍直接返回。URL 读取链共用一次超时预算，只有显式传入 `--timeout` 才覆盖配置。
 
 `web-search` 会保留短生命周期的进程内结果缓存，减少 GUI 或库调用场景里的重复后端请求。使用 `--no-cache` 可以绕过缓存。缓存不会持久化到磁盘，metrics 也不会记录 query。
 
-DuckDuckGo Lite 的限流或反爬响应会返回结构化 engine error，并在 auto 模式 fallback 到下一个 provider 前做短重试。Bing/Baidu/Sogou 显式 provider 也会控制请求间隔，并只对临时网关/服务故障重试一次；验证码、403、429 会直接返回结构化错误。被限流的 provider 会进入短期进程内冷却，auto/custom chain 会临时跳过它并尝试下一个 provider；冷却到期后，下一次请求会正常探活，成功后自动恢复。warning 只写 stderr，JSON stdout 保持机器可读。
+DuckDuckGo Lite 的限流或反爬响应会返回结构化 engine error，并在 auto 模式 fallback 到下一个 provider 前做短重试。Bing/Baidu/Sogou 显式 provider 也会控制请求间隔，并只对临时网关/服务故障重试一次；验证码、403、429 会直接返回结构化错误。搜索触发限流时，按实际上游源站进入短期进程内冷却。auto/custom chain 会临时跳过同源 provider，其他源站仍可使用；冷却到期后可再次请求。warning 只写 stderr，JSON stdout 保持机器可读。
 
 ### Provider 配置
 
@@ -282,6 +282,49 @@ Bing、Baidu 和 Sogou 是显式 provider；默认 auto 链路保持不变。
 search auto: searxng -> duckduckgo
 reader auto: builtin-reader
 ```
+
+### DeepSeek Search API
+
+`--provider deepseek` 使用 `DEEPSEEK_API_KEY` 直连 [DeepSeek 官方搜索与抓取 API](https://api-docs.deepseek.com/zh-cn/guides/search/)。`web-search` 调用 `/v1/tools/search` 搜索；`web-reader` 通过 `POST /v1/tools/fetch` 提交 JSON 请求体（如 `{"url":"https://example.com/"}`），获取 Markdown 正文。CLI 可用默认 Markdown 输出，或通过 `--json` 获取结构化结果。直连调用成功且返回搜索结果或正文时按请求计费。
+
+```bash
+WEB_TOOLS_ENV="$PWD/.env" web-tools web-search "DeepSeek API 文档" --provider deepseek --limit 5 --json
+WEB_TOOLS_ENV="$PWD/.env" web-tools web-reader "https://example.com/" --provider deepseek --json
+```
+
+#### 通过 New API 网关
+
+在兼容的 New API DeepSeek 渠道启用所需能力：搜索用 `deepseek-search`，读取用 `deepseek-fetch`。确保渠道对调用令牌所属分组可用；如启用了令牌模型白名单，还需放行相应名称。DeepSeek 官方 Key 留在网关渠道里，客户端使用 New API 签发的令牌 `NEWAPI_API_KEY`。
+
+把下面的条目合并进项目级 `./web-tools.json` 或用户级 `~/.config/web-tools/config.json` 的 `providers` 对象，不要覆盖已有配置。把 `newapi.example.com` 换成可信网关地址。CLI 不会自动读取 `NEWAPI_BASE_URL`，因此 `search.url` 和 `reader.url` 都要填写完整 HTTPS 地址，不要重复拼接 `/v1`。
+
+```json
+{
+  "providers": {
+    "deepseek-newapi": {
+      "type": "deepseek",
+      "auth_env": "NEWAPI_API_KEY",
+      "enabled_if_env": "NEWAPI_API_KEY",
+      "capabilities": ["search", "reader"],
+      "search": { "url": "https://newapi.example.com/v1/tools/search" },
+      "reader": { "url": "https://newapi.example.com/v1/tools/fetch" }
+    }
+  }
+}
+```
+
+```bash
+WEB_TOOLS_ENV="$PWD/.env" web-tools web-search "Go net/http package" --provider deepseek-newapi --limit 3 --json
+WEB_TOOLS_ENV="$PWD/.env" web-tools web-reader "https://example.com/" --provider deepseek-newapi --json
+```
+
+已有的仅搜索配置仍然可用。要启用 Fetch，在 `capabilities` 中增加 `reader` 并设置 `reader.url`；网关已启用 `deepseek-search` 不代表已启用 `deepseek-fetch`。
+
+令牌只放环境变量或 env 文件，不写入 JSON。若已设置进程环境变量，或保存在 `~/.config/web-tools/.env`，可以省略 `WEB_TOOLS_ENV`；项目根目录的 `.env` 需要显式指定。网关返回 `401` 时先查令牌，`403` 时查权限；若 `503` 提示 `deepseek-search` 或 `deepseek-fetch` 没有可用渠道，检查渠道和分组。
+
+搜索仅支持 `--category general`，`--limit` 为 1～50，查询最多 128 个 Unicode 字符，包含由 `--locale` 和 `--time-range` 生成的操作符。时间过滤按 UTC 日期计算，不精确到小时。Fetch 只读取公开 HTTP(S) URL 并返回 Markdown，不支持 `--browser`、`--session`、`--user-agent`、`--extract full` 或 `--format html`。要读取本地文件或复用浏览器登录会话，请使用 `builtin-reader`。两种方式都不加入默认搜索或读取链路，请按需显式选用；网关计费以该实例的配置为准。
+
+### BigModel/Zhipu MCP
 
 BigModel/Zhipu MCP provider 可以通过 CLI 配置，不需要手写 JSON：
 
@@ -410,7 +453,7 @@ mkdir -p "$HOME/.agents/skills"
 cp -R skills/web-tools "$HOME/.agents/skills/"
 ```
 
-安装 skill 后，让 Agent 在网页搜索、网页读取、文章提取或文件转 Markdown 时使用 `web-tools`。Skill 内包含 Agent research workflow。
+安装后，可以让 Agent 使用 `web-tools` 搜索网页、提取正文或将文件转为 Markdown。要使用已配置的网关，可以说「用 `deepseek-newapi` 搜索」或「用 `deepseek-newapi` 读取这个公开网页」。[`web-tools` Skill](skills/web-tools/SKILL.md) 说明了如何选择 provider，默认搜索和读取链路不变。若已安装 Skill，可在源码目录运行 `web-tools skill install --source ./skills/web-tools/SKILL.md --force` 刷新；原来装到自定义目录时，带上对应的 `--dir`。CLI 也需使用包含 DeepSeek adapter 的构建。
 
 ## Provider 开发
 
@@ -437,8 +480,10 @@ flowchart TB
     Doctor --> Registry
     Registry --> Builtins["builtin providers\nsearxng / duckduckgo / builtin-reader"]
     Registry --> MCP["MCP adapter\nStreamable HTTP + SSE + JSON-RPC"]
+    Registry --> DeepSeek["DeepSeek 搜索和抓取\n官方直连或 New API 网关"]
     MCP --> BigModel["BigModel/Zhipu MCP"]
     Builtins --> Output["stable JSON output"]
+    DeepSeek --> Output
     MCP --> Output
 ```
 

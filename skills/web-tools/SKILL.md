@@ -217,7 +217,7 @@ web-tools web-search "<query>" [flags]
 | `--locale` | string | `auto` | Language preference: `zh-CN`, `en-US`, `auto` |
 | `--category` | string | `general` | Category: `general` / `images` / `news` / `videos` / `files` |
 | `--time-range` | string | `any` | Time filter: `any` / `day` / `week` / `month` / `year` |
-| `--provider` | string | `auto` | Search provider: `auto` / `duckduckgo` / `searxng` / `bing` / `baidu` / `sogou` / configured provider id |
+| `--provider` | string | `auto` | Search provider: `auto` / `duckduckgo` / `searxng` / `bing` / `baidu` / `sogou` / `deepseek` / configured provider id such as `deepseek-newapi` |
 | `--engine` | string | `auto` | Compatibility alias for built-in search engines |
 | `--include-domain` | string list | — | Only include matching domains; repeat or comma-separate |
 | `--exclude-domain` | string list | — | Exclude matching domains; repeat or comma-separate |
@@ -272,7 +272,7 @@ optional Chinese-query source, not a stable default fallback.
 |------|---------|
 | 0 | Success |
 | 1 | General error (bad params, network timeout) |
-| 4 | SearXNG engine unavailable (container not running) |
+| 4 | Provider returned an engine error (for example, SearXNG is unavailable or DeepSeek Search returned an HTTP error) |
 
 ---
 
@@ -296,13 +296,15 @@ web-tools web-reader <input> [flags]
 | `-o, --output` | string | stdout | Write output to file |
 | `--extract` | string | `main` | Extract mode: `main` / `full` (all readability fields) |
 | `--max-words` | int | 0 | Limit output word count (0 = unlimited) |
-| `--timeout` | int | 15 | Request timeout in seconds |
+| `--timeout` | int | configured (15 s by default) | Total timeout in seconds for URL reading, shared by the whole fallback chain |
 | `--no-cache` | flag | false | Ignore cache, force re-fetch |
 | `--browser` | flag | false | Force browser rendering via agent-browser |
 | `--session` | string | — | agent-browser session name (for login state) |
 | `--user-agent` | string | built-in | Custom User-Agent string |
 | `--format` | string | `markdown` | Output format: `markdown` / `text` / `html` |
-| `--provider` | string | `auto` | Reader provider: `auto` / `builtin-reader` / configured MCP provider id |
+| `--provider` | string | `auto` | Reader provider: `auto` / `builtin-reader` / `deepseek` / configured reader provider ID (e.g. `deepseek-newapi` or BigModel MCP) |
+
+DeepSeek Fetch uses Markdown and public HTTP(S) URLs. Do not pass `--browser`, `--session`, `--user-agent`, `--extract full`, or `--format html`; these options are rejected. See [DeepSeek Search and Fetch](#deepseek-search-and-fetch-direct-or-through-new-api) for setup.
 
 Format behavior:
 - `markdown`: metadata comments plus extracted content (default)
@@ -315,7 +317,7 @@ Reader quality:
 - Other quality fields: `quality.word_count`, `quality.min_words`, `quality.reasons` (extraction mode hint)
 - Sparse extraction warnings are written to stderr, not stdout
 - HTTP 4xx/5xx responses do not trigger browser fallback; browser fallback is for network/extraction failures and explicit `--browser`
-- If the user has configured `reader.default_provider_chain` such as `["builtin-reader", "bigmodel"]`, `web-reader --provider auto` will try the next configured reader provider when builtin extraction is empty/low quality or hits a fallback-eligible fetch/extraction error.
+- If the user has configured `reader.default_provider_chain`, `web-reader --provider auto` may try the next configured reader on sparse or failed extraction. If no later reader improves on a non-empty result, retain the best available body and check `metadata.fallback_status` for `degraded`. Do not treat cancellation or a non-fallback error as a successful read.
 - Reader provider fallback is not captcha/login/paywall bypass. Preserve the URL and report those limits honestly.
 
 ### Input type detection
@@ -574,6 +576,40 @@ Env file loading rules:
 - Explicit env file: set `WEB_TOOLS_ENV=/path/to/file.env`
 - Project-local `./.env` is not loaded automatically
 - Shell env values win over both env files
+
+### DeepSeek Search and Fetch (direct or through New API)
+
+Use `deepseek` for direct DeepSeek calls with `DEEPSEEK_API_KEY`, or a configured `deepseek-newapi` when the user asks to route through New API. `web-search` uses Search. `web-reader` uses `POST /v1/tools/fetch` with a JSON `url` field and receives Markdown content. Use `--json` for structured output or the default Markdown format. These providers send the query or URL to a remote, potentially billed service. Do not add them to either auto chain or switch providers or credentials without authorization.
+
+```bash
+web-tools web-search "DeepSeek API docs" --provider deepseek --limit 5 --json
+web-tools web-reader "https://example.com/" --provider deepseek --json
+WEB_TOOLS_ENV="$PWD/.env" web-tools web-search "Go net/http package" --provider deepseek-newapi --limit 3 --json
+WEB_TOOLS_ENV="$PWD/.env" web-tools web-reader "https://example.com/" --provider deepseek-newapi --json
+```
+
+On New API, enable `deepseek-search` for Search and `deepseek-fetch` for Fetch on a channel available to the token's group, and allow the corresponding names in any model allowlist. The upstream DeepSeek key stays on the gateway; the client uses `NEWAPI_API_KEY` from New API.
+
+If the user requests persistent setup, merge this into `providers` in `./web-tools.json` (project scope) or `~/.config/web-tools/config.json` (user scope):
+
+```json
+{
+  "providers": {
+    "deepseek-newapi": {
+      "type": "deepseek",
+      "auth_env": "NEWAPI_API_KEY",
+      "enabled_if_env": "NEWAPI_API_KEY",
+      "capabilities": ["search", "reader"],
+      "search": { "url": "https://newapi.example.com/v1/tools/search" },
+      "reader": { "url": "https://newapi.example.com/v1/tools/fetch" }
+    }
+  }
+}
+```
+
+Use the user's trusted HTTPS gateway. `NEWAPI_BASE_URL` is not read automatically; both endpoints must be explicit. A search-only profile remains valid; add the `reader` capability and `reader.url` to enable Fetch. Never put the token in JSON or print it. Use `WEB_TOOLS_ENV` for a project-local env file; omit it if the key is exported or in the user env file.
+
+Search supports `--category general`, `--limit 1` through `50`, and up to 128 Unicode characters including locale/date operators. Fetch returns Markdown for public HTTP(S) URLs only; use the built-in reader for local files and browser login sessions. Do not send private URLs or link tokens to the remote provider. For gateway errors, check the token on `401`, token access on `403`, and channel eligibility and group assignment on a `503` reporting no available `deepseek-search` or `deepseek-fetch` channel.
 
 ### Optional MCP provider config
 

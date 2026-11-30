@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -115,6 +116,199 @@ func TestReaderTestAPIWithLocalServer(t *testing.T) {
 	assert.NotContains(t, body, "truncated")
 }
 
+func TestReaderTestAPIDeepSeekFetch(t *testing.T) {
+	dir := isolatedHome(t)
+	t.Setenv("WEB_TOOLS_NO_METRICS", "1")
+	const target = "https://example.com/gui-fixture"
+	const token = "offline-newapi-gui-token"
+	const markdown = "# GUI Fetch\n\nThe reader keeps [Markdown](https://example.com/)."
+	gateway := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodPost, r.Method)
+		assert.Equal(t, "/v1/tools/fetch", r.URL.Path)
+		assert.Equal(t, "Bearer "+token, r.Header.Get("Authorization"))
+		var body map[string]string
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		assert.Equal(t, map[string]string{"url": target}, body)
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]string{"title": "GUI Fetch", "content": markdown}))
+	}))
+	defer gateway.Close()
+	previousTransport := http.DefaultTransport
+	http.DefaultTransport = gateway.Client().Transport
+	t.Cleanup(func() { http.DefaultTransport = previousTransport })
+
+	cfg := map[string]any{
+		"providers": map[string]config.ProviderConfig{
+			"deepseek-newapi": {
+				Type:         "deepseek",
+				AuthEnv:      "NEWAPI_API_KEY",
+				EnabledIfEnv: "NEWAPI_API_KEY",
+				Capabilities: []string{"reader"},
+				Reader:       &config.ProviderEndpointConfig{URL: gateway.URL + "/v1/tools/fetch"},
+			},
+		},
+		"reader": map[string]any{"min_content_length": 3},
+	}
+	data, err := json.Marshal(cfg)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "web-tools.json"), data, 0600))
+	t.Setenv("NEWAPI_API_KEY", token)
+	server := NewServer(Options{Version: "test", SkillDir: filepath.Join(dir, "skills")})
+	payload := map[string]any{"url": target, "provider": "deepseek-newapi"}
+	rr := request(t, server, http.MethodPost, "/api/test/reader", payload)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	assert.NotContains(t, rr.Body.String(), token)
+	var response struct {
+		OK     bool `json:"ok"`
+		Result struct {
+			Provider    string            `json:"provider"`
+			ExtractMode string            `json:"extract_mode"`
+			URL         string            `json:"url"`
+			Title       string            `json:"title"`
+			Content     string            `json:"content"`
+			Metadata    map[string]string `json:"metadata"`
+		} `json:"result"`
+	}
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &response))
+	require.True(t, response.OK)
+	assert.Equal(t, "deepseek-newapi", response.Result.Provider)
+	assert.Equal(t, "provider:deepseek-newapi", response.Result.ExtractMode)
+	assert.Equal(t, target, response.Result.URL)
+	assert.Equal(t, "GUI Fetch", response.Result.Title)
+	assert.Equal(t, markdown, response.Result.Content)
+	assert.Equal(t, "deepseek", response.Result.Metadata["provider_type"])
+
+	t.Setenv("NEWAPI_API_KEY", "")
+	rr = request(t, server, http.MethodPost, "/api/test/reader", payload)
+	assert.Equal(t, http.StatusBadRequest, rr.Code)
+	assert.Contains(t, rr.Body.String(), "provider auth is not configured")
+	assert.NotContains(t, rr.Body.String(), token)
+}
+
+func TestTestAPICancelsUpstream(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		operation string
+		path      string
+		provider  string
+		timeoutMS int
+	}{
+		{name: "reader deadline", operation: "reader", path: "/v1/tools/fetch", provider: "auto", timeoutMS: 1000},
+		{name: "reader request cancellation", operation: "reader", path: "/v1/tools/fetch", provider: "auto"},
+		{name: "builtin reader response body cancellation", operation: "reader", path: "/page", provider: "builtin-reader"},
+		{name: "search request cancellation", operation: "search", path: "/v1/tools/search", provider: "deepseek-slow"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := isolatedHome(t)
+			t.Setenv("WEB_TOOLS_NO_METRICS", "1")
+			t.Setenv("NEWAPI_API_KEY", "offline-test-token")
+			started := make(chan struct{})
+			canceled := make(chan struct{})
+			release := make(chan struct{})
+			var fallbackCalls atomic.Int32
+			upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/fallback" {
+					fallbackCalls.Add(1)
+					fmt.Fprint(w, `{"title":"Fallback","content":"Should not have called this provider"}`)
+					return
+				}
+				if !assert.Equal(t, tc.path, r.URL.Path) {
+					http.NotFound(w, r)
+					return
+				}
+				if r.URL.Path == "/page" {
+					w.Header().Set("Content-Type", "text/html")
+					fmt.Fprint(w, "<html><body><article>")
+					w.(http.Flusher).Flush()
+				} else {
+					var body map[string]any
+					assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+				}
+				close(started)
+				select {
+				case <-r.Context().Done():
+					close(canceled)
+				case <-release:
+				}
+			}))
+			defer upstream.Close()
+			previousTransport := http.DefaultTransport
+			http.DefaultTransport = upstream.Client().Transport
+			t.Cleanup(func() { http.DefaultTransport = previousTransport })
+
+			cfg := map[string]any{
+				"providers": map[string]config.ProviderConfig{
+					"deepseek-slow": {
+						Type: "deepseek", AuthEnv: "NEWAPI_API_KEY", Timeout: 30,
+						Capabilities: []string{"reader", "search"},
+						Reader:       &config.ProviderEndpointConfig{URL: upstream.URL + "/v1/tools/fetch"},
+						Search:       &config.ProviderEndpointConfig{URL: upstream.URL + "/v1/tools/search"},
+					},
+					"deepseek-fallback": {
+						Type: "deepseek", AuthEnv: "NEWAPI_API_KEY", Timeout: 30,
+						Capabilities: []string{"reader"},
+						Reader:       &config.ProviderEndpointConfig{URL: upstream.URL + "/fallback"},
+					},
+				},
+				"reader": map[string]any{"default_provider_chain": []string{"deepseek-slow", "deepseek-fallback"}},
+			}
+			data, err := json.Marshal(cfg)
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "web-tools.json"), data, 0600))
+
+			server := NewServer(Options{Version: "test", SkillDir: filepath.Join(dir, "skills")})
+			fields := map[string]any{"provider": tc.provider, "timeout_ms": tc.timeoutMS}
+			if tc.operation == "reader" {
+				fields["url"] = upstream.URL + "/page"
+			} else {
+				fields["query"] = "cancel search fixture"
+			}
+			payload, err := json.Marshal(fields)
+			require.NoError(t, err)
+			ctx, cancel := context.WithCancel(t.Context())
+			req := httptest.NewRequest(http.MethodPost, "/api/test/"+tc.operation, bytes.NewReader(payload)).WithContext(ctx)
+			req.Header.Set("Content-Type", "application/json")
+			rr := httptest.NewRecorder()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				server.routes().ServeHTTP(rr, req)
+			}()
+			defer func() {
+				cancel()
+				close(release)
+				waitForGUISignal(t, done, "测试 handler 没有退出")
+			}()
+
+			select {
+			case <-started:
+			case <-done:
+				t.Fatalf("测试 handler 在上游收到请求前返回: %d %s", rr.Code, rr.Body.String())
+			case <-time.After(5 * time.Second):
+				t.Fatal("上游没有收到请求")
+			}
+			wantMessage := tc.operation + " test timed out"
+			if tc.timeoutMS == 0 {
+				wantMessage = tc.operation + " test canceled"
+				cancel()
+			}
+			waitForGUISignal(t, canceled, "上游没有收到 context 取消")
+			waitForGUISignal(t, done, "测试 handler 没有返回")
+			assert.Equal(t, http.StatusBadRequest, rr.Code)
+			assert.Contains(t, rr.Body.String(), wantMessage)
+			assert.Zero(t, fallbackCalls.Load(), "请求取消后不得触发 fallback")
+		})
+	}
+}
+
+func waitForGUISignal(t *testing.T, signal <-chan struct{}, message string) {
+	t.Helper()
+	select {
+	case <-signal:
+	case <-time.After(5 * time.Second):
+		t.Fatal(message)
+	}
+}
+
 func TestReaderTestAPIBigModelRequiresAuth(t *testing.T) {
 	dir := isolatedHome(t)
 	cfg := &config.EditableConfig{}
@@ -173,6 +367,15 @@ func TestReaderTestAPIAutoFallsBackToBigModelOnLowQualityBuiltin(t *testing.T) {
 	assert.Contains(t, body, `"provider":"bigmodel"`)
 	assert.Contains(t, body, `"extract_mode":"provider:bigmodel"`)
 	assert.Contains(t, body, "Provider Article")
+
+	// 异常回退时仍返回本地拿到的非空正文，并保留降级状态。
+	mcp.Close()
+	body = requestJSON(t, NewServer(Options{Version: "test", SkillDir: filepath.Join(dir, "skills")}), http.MethodPost, "/api/test/reader", map[string]any{
+		"url": page.URL, "provider": "auto",
+	})
+	assert.Contains(t, body, `"provider":"builtin-reader"`)
+	assert.Contains(t, body, `"fallback_status":"degraded"`)
+	assert.Contains(t, body, "tiny")
 }
 
 func TestDiagnosticsContainsGuideAndNoSecret(t *testing.T) {

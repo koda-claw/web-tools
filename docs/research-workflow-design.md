@@ -164,7 +164,7 @@ Provider / Plugin 架构落地后，research workflow 的职责边界不变：
 - `--provider auto` 使用配置中的 provider chain。
 - `--engine` 保留为兼容参数，但新文档优先使用 `--provider`。
 - 如果 `--provider` 和 `--engine` 同时显式传入且冲突，应返回参数错误，不在 research workflow 中猜测优先级。
-- 远程 provider，例如 BigModel MCP、Tavily、Exa 或企业内部搜索，应通过显式配置启用。
+- 远程 provider，例如 BigModel MCP、DeepSeek 或企业内部搜索，应显式启用。用户指定走 New API 时，对 `web-search` 和 `web-reader` 使用配置了相应能力的 `--provider deepseek-newapi`；指定官方直连时使用 `--provider deepseek`。Search 用于发现候选，Fetch 用于读取公开 URL 的正文。不要把私有 URL 或登录会话发送给远程后端，也不要静默切换到付费后端。配置见 [DeepSeek Search API](../README.zh-CN.md#deepseek-search-api)。
 - 低质量 reader fallback 到远程 provider 必须通过配置显式开启，并保留 `quality` 和 attempts metadata，不能把失败或降级过程隐藏在最终摘要里。
 - BigModel MCP 实测返回 `text/event-stream`，Agent 不应直接解析原始 MCP 响应；应等 CLI provider adapter 统一映射后再作为 research backend 使用。
 

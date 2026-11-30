@@ -12,7 +12,6 @@ import (
 	apperrors "github.com/koda-claw/web-tools/internal/errors"
 	"github.com/koda-claw/web-tools/internal/metrics"
 	"github.com/koda-claw/web-tools/internal/provider"
-	mcpprovider "github.com/koda-claw/web-tools/internal/provider/mcp"
 	"github.com/koda-claw/web-tools/internal/reader"
 	"github.com/spf13/cobra"
 )
@@ -40,8 +39,10 @@ func Cmd() *cobra.Command {
 		Long: `Fetch a URL or read a local file, extract the main content, and output as Markdown.
 Supports web pages, PDFs, Word, PowerPoint, Excel, and text files. When reader
 auto is configured with a provider chain, sparse builtin extraction can fall
-back to the next configured MCP reader provider.`,
+back to the next configured reader provider. DeepSeek Fetch requires an API key
+and accepts public URLs only.`,
 		Example: `  web-tools web-reader https://example.com/article
+  web-tools web-reader https://example.com/article --provider deepseek --json
   web-tools web-reader https://example.com/article --max-words 100
   web-tools web-reader https://example.com/article --json
   web-tools web-reader https://example.com/article --provider auto --json --no-cache
@@ -53,7 +54,10 @@ back to the next configured MCP reader provider.`,
   web-tools web-reader https://example.com/article --no-cache --timeout 30`,
 		Args: cobra.ExactArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
-			run(args[0], flagJSON, flagOutput, flagExtract, flagMaxWord, flagTimeout, flagNoCache, flagBrowser, flagSession, flagUA, flagFormat, flagProvider)
+			if cmd.Flags().Changed("timeout") && (flagTimeout <= 0 || uint64(flagTimeout) > uint64((1<<63-1)/time.Second)) {
+				apperrors.HandleError(apperrors.NewInputError("invalid reader timeout", "--timeout must be a valid positive number of seconds", nil))
+			}
+			run(cmd.Context(), args[0], flagJSON, flagOutput, flagExtract, flagMaxWord, flagTimeout, flagNoCache, flagBrowser, flagSession, flagUA, flagFormat, flagProvider)
 		},
 	}
 
@@ -61,13 +65,13 @@ back to the next configured MCP reader provider.`,
 	cmd.Flags().StringVarP(&flagOutput, "output", "o", "", "Output to file")
 	cmd.Flags().StringVar(&flagExtract, "extract", "main", "Extract mode: main (body) / full (full page)")
 	cmd.Flags().IntVar(&flagMaxWord, "max-words", 0, "Limit output word count (0 = unlimited)")
-	cmd.Flags().IntVar(&flagTimeout, "timeout", 15, "Request timeout in seconds")
+	cmd.Flags().IntVar(&flagTimeout, "timeout", 0, "Total URL read timeout in seconds (default: configured timeout)")
 	cmd.Flags().BoolVar(&flagNoCache, "no-cache", false, "Ignore cache, force refresh")
 	cmd.Flags().BoolVar(&flagBrowser, "browser", false, "Force browser rendering via agent-browser")
 	cmd.Flags().StringVar(&flagSession, "session", "", "agent-browser session name for login state")
 	cmd.Flags().StringVar(&flagUA, "user-agent", "", "Custom User-Agent")
 	cmd.Flags().StringVar(&flagFormat, "format", "markdown", "Output format: markdown / text / html")
-	cmd.Flags().StringVar(&flagProvider, "provider", "auto", "Reader provider: auto / builtin-reader / configured MCP provider id")
+	cmd.Flags().StringVar(&flagProvider, "provider", "auto", "Reader provider: auto / builtin-reader / deepseek / configured provider id")
 
 	return cmd
 }
@@ -113,7 +117,7 @@ type QualityInfo struct {
 	Reasons       []string `json:"reasons,omitempty"`
 }
 
-func run(rawInput string, flagJSON bool, flagOutput string, flagExtract string, flagMaxWord int, flagTimeout int, flagNoCache bool, flagBrowser bool, flagSession string, flagUA string, flagFormat string, flagProvider string) {
+func run(parent context.Context, rawInput string, flagJSON bool, flagOutput string, flagExtract string, flagMaxWord int, flagTimeout int, flagNoCache bool, flagBrowser bool, flagSession string, flagUA string, flagFormat string, flagProvider string) {
 	start := time.Now()
 	var metric metrics.Event
 	var runErr error
@@ -188,9 +192,18 @@ func run(rawInput string, flagJSON bool, flagOutput string, flagExtract string, 
 		return
 	}
 
-	// 5. Handle URL inputs
-	result, err := handleURLInputWithProviders(input, cfg, selection, flagUA, cache, flagNoCache, flagBrowser, flagSession, flagExtract, flagFormat)
+	// URL 读取的所有后端共享一次预算。
+	seconds := cfg.Reader.DefaultTimeout
+	if seconds <= 0 || uint64(seconds) > uint64((1<<63-1)/time.Second) {
+		seconds = config.DefaultTimeout
+	}
+	ctx, cancel := context.WithTimeout(parent, time.Duration(seconds)*time.Second)
+	defer cancel()
+	result, err := handleURLInputWithProviders(ctx, input, cfg, selection, flagUA, cache, flagNoCache, flagBrowser, flagSession, flagExtract, flagFormat)
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			err = apperrors.NewNetworkError("reader request stopped", ctxErr.Error(), nil, nil)
+		}
 		runErr = err
 		apperrors.HandleError(runErr)
 	}
@@ -198,7 +211,10 @@ func run(rawInput string, flagJSON bool, flagOutput string, flagExtract string, 
 
 	// 6. Check extraction quality
 	if result.NeedsFallback {
-		if result.Quality != nil {
+		if result.Metadata["provider_type"] == "deepseek" && result.Quality != nil {
+			fmt.Fprintf(os.Stderr, "[WARN] extracted content quality is %s (%s); try --provider builtin-reader for local extraction\n",
+				result.Quality.Score, strings.Join(result.Quality.Reasons, ", "))
+		} else if result.Quality != nil {
 			fmt.Fprintf(os.Stderr, "[WARN] extracted content quality is %s (%s); try --browser for JS-rendered pages\n",
 				result.Quality.Score, strings.Join(result.Quality.Reasons, ", "))
 		} else {
@@ -292,61 +308,70 @@ func selectReaderProviders(cfg config.Config, requested string) (readerProviderS
 		if err != nil {
 			return readerProviderSelection{}, err
 		}
-		if selected.Config.Type != "mcp" {
+		if selected.Config.Type != "mcp" && selected.Config.Type != "deepseek" {
 			return readerProviderSelection{}, apperrors.NewInputError(
 				"reader provider is not implemented yet",
 				fmt.Sprintf("provider %q uses unsupported type %q", requested, selected.Config.Type),
-				[]string{"use --provider builtin-reader", "use a provider with type mcp"},
+				[]string{"use --provider builtin-reader or a provider with type mcp or deepseek"},
 			)
 		}
 		return readerProviderSelection{providers: []provider.Provider{selected}}, nil
 	}
 }
 
-func handleURLInputWithProviders(input *reader.Input, cfg config.Config, selection readerProviderSelection, customUA string, cache *reader.Cache, noCache bool, useBrowser bool, session string, extractMode string, format string) (*PipelineResult, error) {
-	var lastErr error
-	var lastLowQuality *PipelineResult
-	for idx, selected := range selection.providers {
-		result, err := handleURLInputWithProvider(input, cfg, selected, customUA, cache, noCache, useBrowser, session, extractMode, format)
-		if err != nil {
-			lastErr = err
-			if selection.auto && idx < len(selection.providers)-1 && reader.ShouldProviderFallbackError(err) {
-				fmt.Fprintf(stderr, "[WARN] reader provider %s failed (%v), trying %s\n", selected.ID, err, selection.providers[idx+1].ID)
-				continue
+func handleURLInputWithProviders(ctx context.Context, input *reader.Input, cfg config.Config, selection readerProviderSelection, customUA string, cache *reader.Cache, noCache bool, useBrowser bool, session string, extractMode string, format string) (*PipelineResult, error) {
+	result, degraded, err := reader.RunProviderChain(ctx, selection.providers, selection.auto,
+		func(ctx context.Context, selected provider.Provider) (*PipelineResult, error) {
+			return handleURLInputWithProvider(ctx, input, cfg, selected, customUA, cache, noCache, useBrowser, session, extractMode, format)
+		},
+		func(result *PipelineResult) reader.ProviderReadQuality {
+			content := result.Content
+			if format == formatHTML {
+				content = result.HTML
+			} else if format == formatText && strings.TrimSpace(result.TextContent) != "" {
+				content = result.TextContent
 			}
-			return nil, err
-		}
-		if selection.auto && idx < len(selection.providers)-1 && shouldFallbackReaderResult(result) {
-			lastLowQuality = result
-			reason := "low quality"
-			if result.Quality != nil && len(result.Quality.Reasons) > 0 {
-				reason = strings.Join(result.Quality.Reasons, ", ")
+			return reader.ProviderReadQuality{
+				Usable:        strings.TrimSpace(content) != "",
+				NeedsFallback: result.NeedsFallback || (result.Quality != nil && result.Quality.NeedsFallback),
+				WordCount:     result.WordCount,
 			}
-			fmt.Fprintf(stderr, "[WARN] reader provider %s returned %s; trying %s\n", selected.ID, reason, selection.providers[idx+1].ID)
-			continue
+		},
+		func(from, to string, cause error) {
+			if cause != nil {
+				fmt.Fprintf(stderr, "[WARN] reader provider %s failed (%v), trying %s\n", from, cause, to)
+			} else {
+				fmt.Fprintf(stderr, "[WARN] reader provider %s returned low-quality content, trying %s\n", from, to)
+			}
+		})
+	if err != nil {
+		return nil, err
+	}
+	if degraded {
+		if result.Metadata == nil {
+			result.Metadata = make(map[string]string)
 		}
-		return result, nil
+		result.Metadata["fallback_status"] = "degraded"
+		fmt.Fprintf(stderr, "[WARN] reader fallback did not improve content; using %s\n", readerResultProvider(result))
 	}
-	if lastLowQuality != nil {
-		return lastLowQuality, nil
-	}
-	return nil, lastErr
+	return result, nil
 }
 
-func handleURLInputWithProvider(input *reader.Input, cfg config.Config, selected provider.Provider, customUA string, cache *reader.Cache, noCache bool, useBrowser bool, session string, extractMode string, format string) (*PipelineResult, error) {
+func handleURLInputWithProvider(ctx context.Context, input *reader.Input, cfg config.Config, selected provider.Provider, customUA string, cache *reader.Cache, noCache bool, useBrowser bool, session string, extractMode string, format string) (*PipelineResult, error) {
 	if selected.ID == "builtin-reader" {
-		return handleURLInput(input, cfg, customUA, cache, noCache, useBrowser, session, extractMode, format)
+		return handleURLInput(ctx, input, cfg, customUA, cache, noCache, useBrowser, session, extractMode, format)
 	}
-	return handleProviderURLInput(input, cfg, selected, format)
+	if selected.Config.Type == "deepseek" && (useBrowser || session != "" || customUA != "" || extractMode == extractFull) {
+		return nil, apperrors.NewInputError("unsupported DeepSeek Fetch options", "remote Fetch cannot use local browser, session, user-agent or full-page extraction options", []string{"use --provider builtin-reader or remove those options"})
+	}
+	return handleProviderURLInput(ctx, input, cfg, selected, format)
 }
 
-func shouldFallbackReaderResult(result *PipelineResult) bool {
-	return result != nil && result.NeedsFallback
-}
-
-func handleProviderURLInput(input *reader.Input, cfg config.Config, selected provider.Provider, format string) (*PipelineResult, error) {
-	client := mcpprovider.NewClient(selected.Config, os.Getenv(selected.Config.AuthEnv))
-	result, err := client.Read(context.Background(), input.URL.String())
+func handleProviderURLInput(ctx context.Context, input *reader.Input, cfg config.Config, selected provider.Provider, format string) (*PipelineResult, error) {
+	if selected.Config.Type == "deepseek" && format == formatHTML {
+		return nil, apperrors.NewInputError("HTML output is unavailable for DeepSeek Fetch", "the API returns Markdown, not raw HTML", []string{"use --format markdown or --provider builtin-reader"})
+	}
+	result, err := reader.ReadWithProvider(ctx, selected, input.URL.String(), cfg.Reader.DefaultTimeout)
 	if err != nil {
 		return nil, err
 	}
@@ -362,19 +387,21 @@ func handleProviderURLInput(input *reader.Input, cfg config.Config, selected pro
 	if title == "" {
 		title = input.URL.String()
 	}
+	quality := assessQuality(wordCount, cfg.Reader.MinContentLength, "provider:"+selected.ID)
 	return &PipelineResult{
-		Source:      input.URL.String(),
-		URL:         result.URL,
-		Title:       title,
-		Content:     content,
-		TextContent: content,
-		Format:      format,
-		FetchedAt:   time.Now(),
-		WordCount:   wordCount,
-		ContentType: reader.GuessContentType(input.URL.String(), "", metadata),
-		ExtractMode: "provider:" + selected.ID,
-		Quality:     assessQuality(wordCount, cfg.Reader.MinContentLength, "provider:"+selected.ID),
-		Metadata:    metadata,
+		Source:        input.URL.String(),
+		URL:           result.URL,
+		Title:         title,
+		Content:       content,
+		TextContent:   content,
+		Format:        format,
+		FetchedAt:     time.Now(),
+		WordCount:     wordCount,
+		ContentType:   reader.GuessContentType(input.URL.String(), "", metadata),
+		ExtractMode:   "provider:" + selected.ID,
+		NeedsFallback: selected.Config.Type == "deepseek" && quality.NeedsFallback,
+		Quality:       quality,
+		Metadata:      metadata,
 	}, nil
 }
 
@@ -424,7 +451,7 @@ func isHTTPStatusError(err error) bool {
 	return appErr.Category == "network" || appErr.Category == "unreachable"
 }
 
-func handleURLInput(input *reader.Input, cfg config.Config, customUA string, cache *reader.Cache, noCache bool, useBrowser bool, session string, extractMode string, format string) (*PipelineResult, error) {
+func handleURLInput(ctx context.Context, input *reader.Input, cfg config.Config, customUA string, cache *reader.Cache, noCache bool, useBrowser bool, session string, extractMode string, format string) (*PipelineResult, error) {
 	// Check cache first
 	if cache != nil && !noCache && !useBrowser {
 		entry, content, hit := cache.Get(input.URL.String())
@@ -447,7 +474,7 @@ func handleURLInput(input *reader.Input, cfg config.Config, customUA string, cac
 
 	// --browser mode: use agent-browser directly
 	if useBrowser {
-		return handleBrowserInput(input, cfg, session, extractMode, format)
+		return handleBrowserInput(ctx, input, cfg, session, extractMode, format)
 	}
 
 	// Default: fetch + extract
@@ -456,7 +483,7 @@ func handleURLInput(input *reader.Input, cfg config.Config, customUA string, cac
 		fetcher.SetUserAgent(customUA)
 	}
 
-	fetchResult, err := fetcher.Fetch(input.URL.String())
+	fetchResult, err := fetcher.FetchContext(ctx, input.URL.String())
 	if err != nil {
 		// HTTP 4xx/5xx and 404: don't waste time with browser fallback
 		if isHTTPStatusError(err) {
@@ -465,7 +492,7 @@ func handleURLInput(input *reader.Input, cfg config.Config, customUA string, cac
 		// Network errors (timeout, DNS, connection refused): try browser
 		if cfg.Reader.BrowserFallback {
 			fmt.Fprintf(stderr, "[WARN] HTTP fetch failed (%v), trying browser fallback\n", err)
-			return handleBrowserInput(input, cfg, session, extractMode, format)
+			return handleBrowserInput(ctx, input, cfg, session, extractMode, format)
 		}
 		return nil, err
 	}
@@ -477,7 +504,7 @@ func handleURLInput(input *reader.Input, cfg config.Config, customUA string, cac
 		// Extraction failure: browser can help with JS-rendered pages
 		if cfg.Reader.BrowserFallback {
 			fmt.Fprintf(stderr, "[WARN] extraction failed (%v), trying browser fallback\n", err)
-			return handleBrowserInput(input, cfg, session, extractMode, format)
+			return handleBrowserInput(ctx, input, cfg, session, extractMode, format)
 		}
 		return nil, err
 	}
@@ -524,14 +551,14 @@ func handleURLInput(input *reader.Input, cfg config.Config, customUA string, cac
 	return result, nil
 }
 
-func handleBrowserInput(input *reader.Input, cfg config.Config, session string, extractMode string, format string) (*PipelineResult, error) {
+func handleBrowserInput(ctx context.Context, input *reader.Input, cfg config.Config, session string, extractMode string, format string) (*PipelineResult, error) {
 	browser := reader.NewBrowserFallback(cfg.Reader)
 
-	title, content, err := browser.Extract(input.URL.String(), session)
+	title, content, err := browser.ExtractContext(ctx, input.URL.String(), session)
 	if err != nil {
 		return nil, err
 	}
-	defer browser.Close(session)
+	defer browser.CloseContext(ctx, session)
 
 	wordCount := len(strings.Fields(content))
 	quality := assessQuality(wordCount, cfg.Reader.MinContentLength, "browser")
