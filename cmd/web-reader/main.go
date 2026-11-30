@@ -39,10 +39,15 @@ func Cmd() *cobra.Command {
 		Long: `Fetch a URL or read a local file, extract the main content, and output as Markdown.
 Supports web pages, PDFs, Word, PowerPoint, Excel, and text files. When reader
 auto is configured with a provider chain, sparse builtin extraction can fall
-back to the next configured reader provider. DeepSeek Fetch requires an API key
-and accepts public URLs only.`,
+back to the next configured reader provider.
+
+For public URLs, use --provider deepseek for official Fetch (DEEPSEEK_API_KEY),
+or a configured gateway ID such as deepseek-newapi (NEWAPI_API_KEY and reader
+capability required). These optional providers may incur charges. Inspect project
+provider configuration with web-tools config provider list --config ./web-tools.json.`,
 		Example: `  web-tools web-reader https://example.com/article
   web-tools web-reader https://example.com/article --provider deepseek --json
+  web-tools web-reader https://example.com/article --provider deepseek-newapi --json
   web-tools web-reader https://example.com/article --max-words 100
   web-tools web-reader https://example.com/article --json
   web-tools web-reader https://example.com/article --provider auto --json --no-cache

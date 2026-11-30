@@ -10,210 +10,267 @@
     <main class="shell">
       <header class="topbar">
         <div>
-          <p class="kicker">web-tools</p>
-          <h1 data-i18n="appTitle">Local Console</h1>
+          <p class="kicker" data-i18n="appTitle">Local Console</p>
+          <h1>web-tools</h1>
         </div>
         <div class="top-actions">
-          <label class="language-control">
+          <label class="preference-control">
             <span data-i18n="languageLabel">Language</span>
-            <select id="language-select" aria-label="Language">
-              <option value="en">English</option>
-              <option value="zh">中文</option>
-            </select>
+            <span class="ui-select">
+              <select id="language-select">
+                <option value="en">English</option>
+                <option value="zh">中文</option>
+              </select>
+            </span>
           </label>
-          <label class="theme-control">
+          <label class="preference-control">
             <span data-i18n="themeLabel">Theme</span>
-            <select id="theme-select" aria-label="Theme">
-              <option value="system" data-i18n="themeSystem">System</option>
-              <option value="light" data-i18n="themeLight">Light</option>
-              <option value="dark" data-i18n="themeDark">Dark</option>
-            </select>
+            <span class="ui-select">
+              <select id="theme-select">
+                <option value="system" data-i18n="themeSystem">System</option>
+                <option value="light" data-i18n="themeLight">Light</option>
+                <option value="dark" data-i18n="themeDark">Dark</option>
+              </select>
+            </span>
           </label>
-          <div class="status-strip" id="summary"></div>
+          <button class="secondary-button" id="refresh" type="button" data-i18n="refresh">Refresh</button>
         </div>
       </header>
 
-      <section class="grid">
-        <article class="panel span-2">
-          <div class="panel-head">
-            <h2 data-i18n="setupStatus">Setup Status</h2>
-            <button class="icon-button" id="refresh" type="button" title="Refresh status" data-i18n="refresh">Refresh</button>
-          </div>
-          <div class="status-grid" id="checks"></div>
-        </article>
+      <nav class="console-nav" data-i18n-label="navigation" aria-label="Console views">
+        <a href="#workbench" data-view-link="workbench" aria-current="page"><span aria-hidden="true">01</span><span data-i18n="workbench">Workbench</span></a>
+        <a href="#settings" data-view-link="settings"><span aria-hidden="true">02</span><span data-i18n="settings">Settings</span></a>
+        <a href="#status" data-view-link="status"><span aria-hidden="true">03</span><span data-i18n="runtimeStatus">Status</span></a>
+      </nav>
 
-        <article class="panel span-2">
-          <div class="panel-head">
-            <h2 data-i18n="metricsDashboard">Metrics Dashboard</h2>
-            <div class="metrics-actions">
-              <fieldset class="segmented-control" id="metrics-range" aria-label="Metrics range">
-                <legend data-i18n="metricsRange">Range</legend>
-                <label>
-                  <input type="radio" name="metrics_range" value="1h" />
-                  <span>1h</span>
-                </label>
-                <label>
-                  <input type="radio" name="metrics_range" value="24h" />
-                  <span>24h</span>
-                </label>
-                <label>
-                  <input type="radio" name="metrics_range" value="7d" />
-                  <span>7d</span>
-                </label>
-                <label>
-                  <input type="radio" name="metrics_range" value="30d" />
-                  <span>30d</span>
-                </label>
-                <label>
-                  <input type="radio" name="metrics_range" value="all" />
-                  <span>all</span>
-                </label>
-              </fieldset>
-              <button class="secondary-button" id="reset-metrics" type="button" data-i18n="resetMetrics">Reset Metrics</button>
+      <section class="console-view" id="view-workbench" data-console-view="workbench" aria-labelledby="workbench-title">
+        <div class="view-head">
+          <h2 id="workbench-title" data-i18n="workbench" tabindex="-1">Workbench</h2>
+          <button class="secondary-button" id="clear-state" type="button" data-i18n="clearState">Clear State</button>
+        </div>
+        <div class="grid workbench-grid">
+          <article class="panel tool-panel" id="search-panel">
+            <div class="panel-head">
+              <h3 data-i18n="searchTest">Search Test</h3>
             </div>
-          </div>
-          <div class="metric-cards" id="metric-cards"></div>
-          <div class="chart-grid">
-            <div class="chart-panel">
-              <div class="chart-title" data-i18n="commandsChart">Commands</div>
-              <div class="chart" id="commands-chart"></div>
+            <form id="search-form" class="form-stack">
+              <label>
+                <span data-i18n="query">Query</span>
+                <input name="query" value="Go readability library" required />
+              </label>
+              <label>
+                <span data-i18n="provider">Provider</span>
+                <select name="provider" data-provider-capability="search" aria-describedby="search-provider-status" disabled>
+                  <option value="auto">auto</option>
+                </select>
+              </label>
+              <small id="search-provider-status" role="status" hidden></small>
+              <button type="submit" data-i18n="runSearch">Run Search</button>
+            </form>
+            <p id="search-activity" class="activity" role="status" hidden></p>
+            <div class="result-surface" id="search-results"></div>
+          </article>
+
+          <article class="panel tool-panel" id="reader-panel">
+            <div class="panel-head">
+              <h3 id="reader-tool-title" data-i18n="readerTest" tabindex="-1">Reader Test</h3>
             </div>
-            <div class="chart-panel">
-              <div class="chart-title" data-i18n="providersChart">Providers</div>
-              <div class="chart" id="providers-chart"></div>
+            <form id="reader-form" class="form-stack">
+              <label>
+                <span>URL</span>
+                <input name="url" type="url" value="https://example.com" required />
+              </label>
+              <label>
+                <span data-i18n="provider">Provider</span>
+                <select name="provider" data-provider-capability="reader" aria-describedby="reader-provider-status" disabled>
+                  <option value="auto">auto</option>
+                </select>
+              </label>
+              <small id="reader-provider-status" role="status" hidden></small>
+              <button type="submit" data-i18n="runReader">Run Reader</button>
+            </form>
+            <p id="reader-activity" class="activity" role="status" hidden></p>
+            <div class="result-surface" id="reader-result"></div>
+          </article>
+        </div>
+      </section>
+
+      <section class="console-view" id="view-settings" data-console-view="settings" aria-labelledby="settings-title" hidden>
+        <div class="view-head">
+          <h2 id="settings-title" data-i18n="settings" tabindex="-1">Settings</h2>
+        </div>
+        <div class="grid settings-grid">
+          <article class="panel span-2">
+            <div class="panel-head">
+              <h3 data-i18n="providerInventory">Provider status</h3>
             </div>
-            <div class="chart-panel">
-              <div class="chart-title" data-i18n="readerQualityChart">Reader Quality</div>
-              <div class="chart" id="quality-chart"></div>
+            <div id="provider-inventory" class="provider-inventory" aria-live="polite">Loading providers…</div>
+          </article>
+
+          <article class="panel">
+            <div class="panel-head">
+              <h3 data-i18n="bigModelSetup">BigModel Setup</h3>
+              <span class="pill" id="provider-pill" data-i18n="pending">pending</span>
             </div>
-            <div class="chart-panel">
-              <div class="chart-title" data-i18n="durationChart">Recent Duration</div>
-              <div class="chart" id="duration-chart"></div>
+            <form id="provider-form" class="form-stack">
+              <input name="provider" type="hidden" value="bigmodel" />
+              <label>
+                <span data-i18n="authEnv">Auth env</span>
+                <input name="auth_env" value="ZHIPU_APIKEY" autocomplete="off" />
+              </label>
+              <label class="checkline">
+                <input type="checkbox" name="enable_search_auto" />
+                <span data-i18n="searchAuto">Search auto</span>
+              </label>
+              <label class="checkline">
+                <input type="checkbox" name="enable_reader_auto" />
+                <span data-i18n="readerFallback">Reader fallback</span>
+              </label>
+              <button type="submit" data-i18n="saveProvider">Save Provider</button>
+            </form>
+            <p id="provider-feedback" class="form-feedback" role="status" hidden></p>
+          </article>
+
+          <article class="panel">
+            <div class="panel-head">
+              <h3 data-i18n="gatewaySetup">New API gateway</h3>
+              <code>deepseek-newapi</code>
             </div>
-          </div>
-        </article>
+            <form id="gateway-form" class="form-stack">
+              <label>
+                <span data-i18n="gatewaySearchURL">Search endpoint (optional)</span>
+                <input name="search_url" type="url" placeholder="https://gateway.example/v1/tools/search" autocomplete="off" />
+              </label>
+              <label>
+                <span data-i18n="gatewayFetchURL">Fetch endpoint (optional)</span>
+                <input name="fetch_url" type="url" placeholder="https://gateway.example/v1/tools/fetch" autocomplete="off" />
+              </label>
+              <label class="checkline">
+                <input type="checkbox" name="replace" />
+                <span data-i18n="replaceGateway">Replace existing gateway endpoints</span>
+              </label>
+              <button type="submit" data-i18n="saveGateway">Save gateway</button>
+            </form>
+            <p id="gateway-feedback" class="form-feedback" role="status" hidden></p>
+          </article>
 
-        <article class="panel">
-          <div class="panel-head">
-            <h2 data-i18n="provider">Provider</h2>
-            <span class="pill" id="provider-pill" data-i18n="pending">pending</span>
-          </div>
-          <form id="provider-form" class="form-stack">
-            <label>
-              <span data-i18n="provider">Provider</span>
-              <select name="provider">
-                <option value="bigmodel">BigModel</option>
-              </select>
-            </label>
-            <label>
-              <span data-i18n="authEnv">Auth env</span>
-              <input name="auth_env" value="ZHIPU_APIKEY" autocomplete="off" />
-            </label>
-            <label class="checkline">
-              <input type="checkbox" name="enable_search_auto" />
-              <span data-i18n="searchAuto">Search auto</span>
-            </label>
-            <label class="checkline">
-              <input type="checkbox" name="enable_reader_auto" />
-              <span data-i18n="readerFallback">Reader fallback</span>
-            </label>
-            <button type="submit" data-i18n="saveProvider">Save Provider</button>
-          </form>
-        </article>
-
-        <article class="panel">
-          <div class="panel-head">
-            <h2 data-i18n="envFile">Env File</h2>
-            <span class="pill" id="env-pill" data-i18n="pending">pending</span>
-          </div>
-          <form id="env-form" class="form-stack">
-            <label>
-              <span data-i18n="key">Key</span>
-              <input name="key" value="ZHIPU_APIKEY" autocomplete="off" />
-            </label>
-            <label>
-              <span data-i18n="value">Value</span>
-              <input name="value" type="password" autocomplete="new-password" />
-            </label>
-            <label class="checkline">
-              <input type="checkbox" name="force" />
-              <span data-i18n="overwrite">Overwrite</span>
-            </label>
-            <button type="submit" data-i18n="saveEnv">Save Env</button>
-          </form>
-        </article>
-
-        <article class="panel">
-          <div class="panel-head">
-            <h2 data-i18n="searchTest">Search Test</h2>
-            <span class="pill">JSON</span>
-          </div>
-          <form id="search-form" class="form-stack">
-            <label>
-              <span data-i18n="query">Query</span>
-              <input name="query" value="Go readability library" />
-            </label>
-            <label>
-              <span data-i18n="provider">Provider</span>
-              <select name="provider">
-                <option value="auto">auto</option>
-                <option value="duckduckgo">duckduckgo</option>
-                <option value="searxng">searxng</option>
-                <option value="bing">bing</option>
-                <option value="baidu">baidu</option>
-                <option value="sogou">sogou</option>
-                <option value="bigmodel">bigmodel</option>
-              </select>
-            </label>
-            <button type="submit" data-i18n="runSearch">Run Search</button>
-          </form>
-          <div class="result-surface" id="search-results"></div>
-        </article>
-
-        <article class="panel">
-          <div class="panel-head">
-            <h2 data-i18n="readerTest">Reader Test</h2>
-            <span class="pill" id="reader-provider-pill">builtin</span>
-          </div>
-          <form id="reader-form" class="form-stack">
-            <label>
-              <span>URL</span>
-              <input name="url" value="https://example.com" />
-            </label>
-            <label>
-              <span data-i18n="provider">Provider</span>
-              <select name="provider">
-                <option value="auto">auto</option>
-                <option value="builtin-reader">builtin-reader</option>
-                <option value="bigmodel">bigmodel</option>
-              </select>
-            </label>
-            <button type="submit" data-i18n="runReader">Run Reader</button>
-          </form>
-          <div class="result-surface" id="reader-result"></div>
-        </article>
-
-        <article class="panel span-2">
-          <div class="panel-head">
-            <h2 data-i18n="agentGuide">Agent Guide</h2>
-            <button id="copy-guide" type="button" data-i18n="copy">Copy</button>
-          </div>
-          <pre id="agent-guide" class="codebox"></pre>
-        </article>
-
-        <article class="panel span-2">
-          <div class="panel-head">
-            <h2 data-i18n="diagnostics">Diagnostics</h2>
-            <div class="button-row">
-              <button id="clear-state" type="button" data-i18n="clearState">Clear State</button>
-              <button id="download-diagnostics" type="button" data-i18n="exportJson">Export JSON</button>
+          <article class="panel">
+            <div class="panel-head">
+              <h3 data-i18n="envFile">Credentials</h3>
+              <span class="pill" id="env-pill" data-i18n="pending">pending</span>
             </div>
-          </div>
-          <pre id="output" class="codebox"></pre>
-        </article>
+            <label for="credential-preset" data-i18n="credentialFor">Credential for</label>
+            <select id="credential-preset" class="credential-preset">
+              <option value="DEEPSEEK_API_KEY" data-i18n="officialDeepSeek">Official DeepSeek</option>
+              <option value="NEWAPI_API_KEY" data-i18n="gatewaySetup">New API gateway</option>
+              <option value="ZHIPU_APIKEY">BigModel</option>
+              <option value="" data-i18n="customCredential">Custom env key</option>
+            </select>
+            <form id="env-form" class="form-stack">
+              <label>
+                <span data-i18n="key">Key</span>
+                <input name="key" value="DEEPSEEK_API_KEY" autocomplete="off" readonly required />
+              </label>
+              <label>
+                <span data-i18n="value">Value</span>
+                <input name="value" type="password" autocomplete="new-password" />
+              </label>
+              <label class="checkline">
+                <input type="checkbox" name="force" />
+                <span data-i18n="overwrite">Overwrite</span>
+              </label>
+              <button type="submit" data-i18n="saveEnv">Save Env</button>
+            </form>
+            <p id="env-feedback" class="form-feedback" role="status" hidden></p>
+          </article>
+
+          <article class="panel span-2">
+            <div class="panel-head">
+              <h3 data-i18n="agentGuide">Agent Guide</h3>
+              <button id="copy-guide" type="button" data-i18n="copy">Copy</button>
+            </div>
+            <pre id="agent-guide" class="codebox"></pre>
+          </article>
+        </div>
+      </section>
+
+      <section class="console-view" id="view-status" data-console-view="status" aria-labelledby="status-title" hidden>
+        <div class="view-head">
+          <h2 id="status-title" data-i18n="runtimeStatus" tabindex="-1">Status</h2>
+          <p id="status-feedback" class="form-feedback" role="status" hidden></p>
+        </div>
+        <div class="grid">
+          <article class="panel span-2">
+            <div class="panel-head">
+              <h3 data-i18n="setupStatus">Setup Status</h3>
+            </div>
+            <div class="status-strip" id="summary"></div>
+            <div class="status-grid" id="checks"></div>
+          </article>
+
+          <article class="panel span-2">
+            <div class="panel-head">
+              <h3 data-i18n="metricsDashboard">Metrics Dashboard</h3>
+              <div class="metrics-actions">
+                <fieldset class="segmented-control" id="metrics-range" aria-label="Metrics range">
+                  <legend data-i18n="metricsRange">Range</legend>
+                  <label>
+                    <input type="radio" name="metrics_range" value="1h" />
+                    <span>1h</span>
+                  </label>
+                  <label>
+                    <input type="radio" name="metrics_range" value="24h" />
+                    <span>24h</span>
+                  </label>
+                  <label>
+                    <input type="radio" name="metrics_range" value="7d" />
+                    <span>7d</span>
+                  </label>
+                  <label>
+                    <input type="radio" name="metrics_range" value="30d" />
+                    <span>30d</span>
+                  </label>
+                  <label>
+                    <input type="radio" name="metrics_range" value="all" />
+                    <span>all</span>
+                  </label>
+                </fieldset>
+                <button class="secondary-button" id="reset-metrics" type="button" data-i18n="resetMetrics">Reset Metrics</button>
+              </div>
+            </div>
+            <div class="metric-cards" id="metric-cards"></div>
+            <div class="chart-grid">
+              <div class="chart-panel">
+                <div class="chart-title" data-i18n="commandsChart">Commands</div>
+                <div class="chart" id="commands-chart"></div>
+              </div>
+              <div class="chart-panel">
+                <div class="chart-title" data-i18n="providersChart">Providers</div>
+                <div class="chart" id="providers-chart"></div>
+              </div>
+              <div class="chart-panel">
+                <div class="chart-title" data-i18n="readerQualityChart">Reader Quality</div>
+                <div class="chart" id="quality-chart"></div>
+              </div>
+              <div class="chart-panel">
+                <div class="chart-title" data-i18n="durationChart">Recent Duration</div>
+                <div class="chart" id="duration-chart"></div>
+              </div>
+            </div>
+          </article>
+
+          <article class="panel span-2">
+            <div class="panel-head">
+              <h3 data-i18n="diagnostics">Diagnostics</h3>
+              <div class="button-row">
+                <button id="download-diagnostics" type="button" data-i18n="exportJson">Export JSON</button>
+              </div>
+            </div>
+            <pre id="output" class="codebox"></pre>
+          </article>
+        </div>
       </section>
     </main>
-    <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js" defer></script>
-    <script src="/app.js" defer></script>
+    <script src="/app.js" type="module"></script>
   </body>
 </html>

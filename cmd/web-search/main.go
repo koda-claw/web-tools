@@ -34,7 +34,10 @@ func Cmd() *cobra.Command {
 		Long: `Search the web using the default auto chain (SearXNG when available, then
 DuckDuckGo Lite) or an explicit provider. Bing, Baidu, and Sogou are built-in explicit
 providers; they are not part of the default auto fallback chain unless configured.
-DeepSeek is an optional paid provider that requires DEEPSEEK_API_KEY.`,
+Use --provider deepseek for the official API (DEEPSEEK_API_KEY). Use a configured
+provider ID, such as deepseek-newapi, for a gateway (NEWAPI_API_KEY). These
+optional providers may incur charges. Inspect project provider configuration with
+web-tools config provider list --config ./web-tools.json.`,
 		Example: `  web-tools web-search "latest AI news"
   web-tools web-search "AI latest developments" --locale en-US --time-range week
   web-tools web-search "Tesla" --category news --time-range day --limit 10
@@ -42,6 +45,8 @@ DeepSeek is an optional paid provider that requires DEEPSEEK_API_KEY.`,
   web-tools web-search "golang readability" --provider bing --json
   web-tools web-search "人工智能 最新进展" --provider baidu --json
   web-tools web-search "人工智能 最新进展" --provider sogou --json
+  web-tools web-search "DeepSeek API docs" --provider deepseek --json
+  web-tools web-search "Go net/http package" --provider deepseek-newapi --json
   web-tools web-search "deep learning" --locale en-US --limit 3 -o /tmp/results.md
   web-tools web-search "climate change 2026" --time-range year --json`,
 		Args: cobra.ExactArgs(1),
@@ -54,7 +59,7 @@ DeepSeek is an optional paid provider that requires DEEPSEEK_API_KEY.`,
 	cmd.Flags().StringVarP(&flagOutput, "output", "o", "", "Output to file")
 	cmd.Flags().IntVarP(&flagLimit, "limit", "n", 5, "Number of results")
 	cmd.Flags().StringVar(&flagEngine, "engine", "auto", "Search engine: auto / duckduckgo / searxng")
-	cmd.Flags().StringVar(&flagProvider, "provider", "auto", "Search provider: auto / duckduckgo / searxng / bing / baidu / sogou / deepseek")
+	cmd.Flags().StringVar(&flagProvider, "provider", "auto", "Search provider: auto / duckduckgo / searxng / bing / baidu / sogou / deepseek / configured provider ID")
 	cmd.Flags().StringVar(&flagLocale, "locale", "auto", "Language preference (zh-CN, en-US, auto)")
 	cmd.Flags().StringVar(&flagCat, "category", "general", "Search category: general / images / news / videos / files")
 	cmd.Flags().StringVar(&flagTime, "time-range", "any", "Time range: any / day / week / month / year")

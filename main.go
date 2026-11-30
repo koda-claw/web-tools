@@ -24,7 +24,8 @@ func main() {
 		Short: "Local-first web tools for AI agents",
 		Long: `web-tools provides web-search and web-reader as CLI tools, designed for AI agents to consume.
 
-Zero cost. No API keys. No third-party dependencies.`,
+The default search and reader chains require no API key. Optional remote
+providers such as DeepSeek and New API require credentials and may incur charges.`,
 		Example: `  web-tools web-search "latest AI news" --limit 3
   web-tools web-search "AI latest developments" --locale en-US --time-range week
   web-tools web-search "site:reuters.com Iran" --category news
