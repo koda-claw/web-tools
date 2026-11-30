@@ -1,6 +1,7 @@
 package reader
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,7 +15,7 @@ import (
 // FetchResult holds the HTTP response data.
 type FetchResult struct {
 	URL         string
-	StatusCode int
+	StatusCode  int
 	ContentType string
 	Body        io.ReadCloser
 	Elapsed     time.Duration
@@ -42,8 +43,13 @@ func NewFetcher(cfg config.ReaderConfig) *Fetcher {
 	}
 }
 
-// Fetch performs an HTTP GET request for the given URL.
+// Fetch 获取指定 URL，沿用 Fetcher 自身的超时设置。
 func (f *Fetcher) Fetch(rawURL string) (*FetchResult, error) {
+	return f.FetchContext(context.Background(), rawURL)
+}
+
+// FetchContext 让调用方取消请求，包括响应正文的读取。
+func (f *Fetcher) FetchContext(ctx context.Context, rawURL string) (*FetchResult, error) {
 	parsedURL, err := url.Parse(rawURL)
 	if err != nil {
 		return nil, apperrors.NewInputError(
@@ -61,7 +67,7 @@ func (f *Fetcher) Fetch(rawURL string) (*FetchResult, error) {
 		)
 	}
 
-	req, err := http.NewRequest("GET", rawURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, apperrors.NewNetworkError(
 			"请求构建失败",

@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.10.0 - 2026-11-30
+
+### Added
+
+- Optional DeepSeek Search API support via `--provider deepseek`, plus configuration and Agent Skill guidance for reusing the same adapter through a New API gateway as `deepseek-newapi`. The default search chain is unchanged.
+- DeepSeek Fetch support in `web-reader` for public HTTP(S) URLs, using the same provider IDs. New API requires the `deepseek-fetch` channel capability and an explicit `reader.url` in its client configuration. The default reader chain is unchanged.
+
+### Fixed
+
+- Reader auto chains retain the best usable body when fallback cannot improve it and report `metadata.fallback_status: "degraded"`. An explicit CLI `--timeout` now overrides configuration only when supplied, and URL reads share one timeout across provider attempts.
+- GUI Search and Reader propagate request cancellation to supported upstreams and stop fallback after the deadline.
+- Search cache entries are bounded and scoped to the active endpoint and credentials. Search cooldowns are isolated by upstream origin, and DeepSeek Search rejects unusable result URLs.
+
 ## v1.9.0 - 2026-06-26
 
 ### Added

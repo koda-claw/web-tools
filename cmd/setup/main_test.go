@@ -93,6 +93,7 @@ func TestCmdSetupCheckJSON(t *testing.T) {
 	origConfig := os.Getenv("WEB_TOOLS_CONFIG")
 	origAuth := os.Getenv("ZHIPU_APIKEY")
 	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
 	t.Setenv("WEB_TOOLS_CONFIG", "")
 	require.NoError(t, os.Unsetenv("ZHIPU_APIKEY"))
 	t.Cleanup(func() {

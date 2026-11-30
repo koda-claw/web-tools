@@ -542,6 +542,7 @@ func isolatedCLIEnv(t *testing.T) []string {
 	t.Helper()
 	blocked := map[string]bool{
 		"HOME":                  true,
+		"USERPROFILE":           true,
 		"WEB_TOOLS_CONFIG":      true,
 		"WEB_TOOLS_ENV":         true,
 		"ZHIPU_APIKEY":          true,
@@ -555,7 +556,8 @@ func isolatedCLIEnv(t *testing.T) []string {
 		}
 		out = append(out, entry)
 	}
-	out = append(out, "HOME="+t.TempDir())
+	home := t.TempDir()
+	out = append(out, "HOME="+home, "USERPROFILE="+home)
 	out = append(out, "WEB_READER_NO_BROWSER=1")
 	return out
 }

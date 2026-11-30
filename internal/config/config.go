@@ -100,6 +100,14 @@ func defaultProviders() map[string]ProviderConfig {
 			Type:         "builtin",
 			Capabilities: []string{"search"},
 		},
+		"deepseek": {
+			Type:         "deepseek",
+			AuthEnv:      "DEEPSEEK_API_KEY",
+			EnabledIfEnv: "DEEPSEEK_API_KEY",
+			Capabilities: []string{"search", "reader"},
+			Search:       &ProviderEndpointConfig{URL: "https://api.deepseek.com/v1/tools/search"},
+			Reader:       &ProviderEndpointConfig{URL: "https://api.deepseek.com/v1/tools/fetch"},
+		},
 		"builtin-reader": {
 			Type:         "builtin",
 			Capabilities: []string{"reader"},

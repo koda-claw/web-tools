@@ -29,6 +29,8 @@ type Search struct {
 	cooldowns *searchCooldowns
 }
 
+const searchCacheMaxEntries = 128
+
 type searchCache struct {
 	mu       sync.Mutex
 	entries  map[string]searchCacheEntry
@@ -125,6 +127,14 @@ func NewSearchWithConfig(cfg config.Config) *Search {
 //   - "searxng": use SearXNG only
 //   - "duckduckgo": use DuckDuckGo Lite only
 func (s *Search) Do(query string, opts SearchOptions) (*SearchResponse, error) {
+	return s.DoContext(context.Background(), query, opts)
+}
+
+// DoContext 将取消传给支持上下文的引擎，并在取消后停止回退。
+func (s *Search) DoContext(ctx context.Context, query string, opts SearchOptions) (*SearchResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	// Apply defaults
 	if opts.Limit <= 0 {
 		opts.Limit = s.config.DefaultLimit
@@ -161,16 +171,10 @@ func (s *Search) Do(query string, opts SearchOptions) (*SearchResponse, error) {
 		engineName = "auto"
 	}
 
-	cacheKey := s.cacheKey(query, opts, engineName, providerMode)
-	if !opts.NoCache {
-		if cached, ok := s.getCached(cacheKey); ok {
-			return cached, nil
-		}
-	}
-
-	// Select engines to try based on the requested mode.
+	// Resolve providers before checking the cache, so stale results cannot bypass auth.
 	var candidates []Engine
 	var providerAttempts []provider.Attempt
+	var providerScopes []searchProviderCacheScope
 	switch engineName {
 	case "auto":
 		candidates = s.engines
@@ -184,7 +188,7 @@ func (s *Search) Do(query string, opts SearchOptions) (*SearchResponse, error) {
 			if err != nil {
 				return nil, err
 			}
-			candidates = enginesForProviders(s.engines, providers)
+			candidates, providerScopes = enginesForProviders(s.engines, providers)
 			if len(candidates) == 0 {
 				return nil, apperrors.NewInputError(
 					"no search providers available",
@@ -204,7 +208,7 @@ func (s *Search) Do(query string, opts SearchOptions) (*SearchResponse, error) {
 				return nil, err
 			}
 			providerAttempts = []provider.Attempt{{Provider: resolved.ID, Status: provider.AttemptStatusSelected}}
-			candidates = enginesForProviders(s.engines, []provider.Provider{resolved})
+			candidates, providerScopes = enginesForProviders(s.engines, []provider.Provider{resolved})
 			if len(candidates) == 0 {
 				return nil, apperrors.NewInputError(
 					"search provider is not implemented",
@@ -229,6 +233,17 @@ func (s *Search) Do(query string, opts SearchOptions) (*SearchResponse, error) {
 		}
 	}
 
+	var cacheKey string
+	if !opts.NoCache {
+		cacheKey = s.cacheKey(query, opts, engineName, providerMode, candidates, providerAttempts, providerScopes)
+		if cached, ok := s.getCached(cacheKey); ok {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			return cached, nil
+		}
+	}
+
 	var (
 		results             []SearchResult
 		usedEngine          string
@@ -240,7 +255,11 @@ func (s *Search) Do(query string, opts SearchOptions) (*SearchResponse, error) {
 	)
 
 	for _, e := range candidates {
-		if remaining, ok := s.searchCooldowns().active(e.Name()); ok {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		cooldownKey := searchCooldownKey(e)
+		if remaining, ok := s.searchCooldowns().active(cooldownKey); ok {
 			err := searchProviderCooldownError(e.Name(), remaining)
 			if engineName == "auto" {
 				fmt.Fprintf(os.Stderr, "[web-search] engine %s is cooling down for %s; trying next engine\n", e.Name(), remaining.Round(time.Second))
@@ -258,24 +277,36 @@ func (s *Search) Do(query string, opts SearchOptions) (*SearchResponse, error) {
 			return nil, err
 		}
 
-		rawResults, err := e.Query(query, opts)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		var rawResults []RawResult
+		var err error
+		if contextual, ok := e.(interface {
+			QueryContext(context.Context, string, SearchOptions) ([]RawResult, error)
+		}); ok {
+			rawResults, err = contextual.QueryContext(ctx, query, opts)
+		} else {
+			rawResults, err = e.Query(query, opts)
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
 		if err != nil {
-			if engineName == "auto" {
-				if errors.Is(err, ErrRateLimited) {
-					duration := s.searchCooldowns().mark(e.Name())
+			if errors.Is(err, ErrRateLimited) {
+				duration := s.searchCooldowns().mark(cooldownKey)
+				if engineName == "auto" {
 					fmt.Fprintf(os.Stderr, "[web-search] engine %s rate-limited; cooling down for %s and trying next engine\n", e.Name(), duration.Round(time.Second))
-				} else {
-					fmt.Fprintf(os.Stderr, "[web-search] engine %s query failed: %v\n", e.Name(), err)
 				}
+			} else if engineName == "auto" {
+				fmt.Fprintf(os.Stderr, "[web-search] engine %s query failed: %v\n", e.Name(), err)
+			}
+			if engineName == "auto" {
 				lastErr = err
 				continue
 			}
-			if errors.Is(err, ErrRateLimited) {
-				s.searchCooldowns().mark(e.Name())
-			}
 			return nil, err
 		}
-		s.searchCooldowns().clear(e.Name())
 
 		normalizedResults := normalizeResults(rawResults, e.Name(), opts)
 		if engineName == "auto" && len(normalizedResults) == 0 && len(candidates) > 1 {
@@ -365,9 +396,22 @@ func (s *Search) setCached(key string, resp *SearchResponse) {
 	if cache.cacheTTL <= 0 {
 		cache.cacheTTL = time.Duration(config.DefaultCacheTTL) * time.Second
 	}
+	now := time.Now()
+	var oldestKey string
+	var oldest time.Time
+	for k, entry := range cache.entries {
+		if now.Sub(entry.cachedAt) >= cache.cacheTTL {
+			delete(cache.entries, k)
+		} else if oldest.IsZero() || entry.cachedAt.Before(oldest) {
+			oldest, oldestKey = entry.cachedAt, k
+		}
+	}
+	if _, exists := cache.entries[key]; !exists && len(cache.entries) >= searchCacheMaxEntries {
+		delete(cache.entries, oldestKey)
+	}
 	cache.entries[key] = searchCacheEntry{
 		response: cloneSearchResponse(resp),
-		cachedAt: time.Now(),
+		cachedAt: now,
 	}
 }
 
@@ -401,23 +445,20 @@ func searchProviderCooldownError(engine string, remaining time.Duration) error {
 	}
 }
 
-func (s *Search) cacheKey(query string, opts SearchOptions, engineName string, providerMode bool) string {
+func (s *Search) cacheKey(query string, opts SearchOptions, engineName string, providerMode bool, candidates []Engine, attempts []provider.Attempt, scopes []searchProviderCacheScope) string {
 	include := append([]string(nil), opts.IncludeDomains...)
 	exclude := append([]string(nil), opts.ExcludeDomains...)
 	sort.Strings(include)
 	sort.Strings(exclude)
-	parts := []string{
-		strings.TrimSpace(query),
-		opts.Locale,
-		opts.Category,
-		opts.TimeRange,
-		engineName,
-		fmt.Sprintf("provider_mode=%t", providerMode),
-		fmt.Sprintf("limit=%d", opts.Limit),
-		strings.Join(include, ","),
-		strings.Join(exclude, ","),
+	names := make([]string, 0, len(candidates))
+	for _, e := range candidates {
+		names = append(names, e.Name())
 	}
-	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+	// 只保留摘要，避免配置或凭据切换后复用其他后端的结果。
+	parts, _ := json.Marshal([]any{strings.TrimSpace(query), opts.Locale, opts.Category,
+		opts.TimeRange, engineName, providerMode, opts.Limit, include, exclude,
+		s.config.SearXNGURL, names, attempts, scopes})
+	sum := sha256.Sum256(parts)
 	return fmt.Sprintf("%x", sum[:])
 }
 
@@ -441,13 +482,27 @@ func cloneSearchResponse(resp *SearchResponse) *SearchResponse {
 	return &clone
 }
 
-func enginesForProviders(engines []Engine, providers []provider.Provider) []Engine {
+type searchProviderCacheScope struct {
+	ID         string
+	Config     config.ProviderConfig
+	AuthDigest [sha256.Size]byte
+}
+
+func enginesForProviders(engines []Engine, providers []provider.Provider) ([]Engine, []searchProviderCacheScope) {
 	out := make([]Engine, 0, len(providers))
+	scopes := make([]searchProviderCacheScope, 0, len(providers))
 	for _, p := range providers {
+		key := os.Getenv(p.Config.AuthEnv)
+		scopes = append(scopes, searchProviderCacheScope{ID: p.ID, Config: p.Config, AuthDigest: sha256.Sum256([]byte(key))})
+		if p.Config.Type == "deepseek" && p.Config.Search != nil {
+			out = append(out, newDeepSeekSearchEngine(p.ID, p.Config, key))
+			continue
+		}
 		if p.Config.Type == "mcp" && p.Config.Search != nil {
 			out = append(out, &mcpSearchEngine{
-				id:     p.ID,
-				client: mcpprovider.NewClient(p.Config, os.Getenv(p.Config.AuthEnv)),
+				id:       p.ID,
+				endpoint: p.Config.Search.URL,
+				client:   mcpprovider.NewClient(p.Config, key),
 			})
 			continue
 		}
@@ -458,12 +513,13 @@ func enginesForProviders(engines []Engine, providers []provider.Provider) []Engi
 			}
 		}
 	}
-	return out
+	return out, scopes
 }
 
 type mcpSearchEngine struct {
-	id     string
-	client *mcpprovider.Client
+	id       string
+	endpoint string
+	client   *mcpprovider.Client
 }
 
 func (e *mcpSearchEngine) Name() string {
@@ -475,7 +531,11 @@ func (e *mcpSearchEngine) HealthCheck() error {
 }
 
 func (e *mcpSearchEngine) Query(query string, opts SearchOptions) ([]RawResult, error) {
-	results, err := e.client.Search(context.Background(), query, mcpprovider.SearchOptions{
+	return e.QueryContext(context.Background(), query, opts)
+}
+
+func (e *mcpSearchEngine) QueryContext(ctx context.Context, query string, opts SearchOptions) ([]RawResult, error) {
+	results, err := e.client.Search(ctx, query, mcpprovider.SearchOptions{
 		Locale:         opts.Locale,
 		TimeRange:      opts.TimeRange,
 		IncludeDomains: opts.IncludeDomains,

@@ -41,6 +41,14 @@ func (b *BrowserFallback) Available() bool {
 
 // Extract fetches a URL via browser and returns the page text content.
 func (b *BrowserFallback) Extract(url string, session string) (string, string, error) {
+	return b.ExtractContext(context.Background(), url, session)
+}
+
+// ExtractContext 让浏览器步骤共用调用方的取消信号和超时预算。
+func (b *BrowserFallback) ExtractContext(parent context.Context, url string, session string) (string, string, error) {
+	if err := parent.Err(); err != nil {
+		return "", "", err
+	}
 	if !b.Available() {
 		return "", "", apperrors.NewEngineError(
 			"agent-browser not found",
@@ -55,7 +63,7 @@ func (b *BrowserFallback) Extract(url string, session string) (string, string, e
 	}
 
 	// Use context timeout for the entire browser pipeline
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(b.timeout)*time.Second)
+	ctx, cancel := context.WithTimeout(parent, time.Duration(b.timeout)*time.Second)
 	defer cancel()
 
 	// Step 1: Open URL
@@ -64,7 +72,7 @@ func (b *BrowserFallback) Extract(url string, session string) (string, string, e
 		args = append([]string{"--session-name", session}, args...)
 	}
 	if err := b.runWithTimeout(ctx, args...); err != nil {
-		b.cleanup(session)
+		b.closeContext(ctx, session)
 		return "", "", apperrors.NewEngineError(
 			"browser failed to open URL",
 			err.Error(),
@@ -79,7 +87,7 @@ func (b *BrowserFallback) Extract(url string, session string) (string, string, e
 		waitArgs = append([]string{"--session-name", session}, waitArgs...)
 	}
 	if err := b.runWithTimeout(ctx, waitArgs...); err != nil {
-		b.cleanup(session)
+		b.closeContext(ctx, session)
 		return "", "", apperrors.NewEngineError(
 			"browser wait failed (page load timeout)",
 			err.Error(),
@@ -105,7 +113,7 @@ func (b *BrowserFallback) Extract(url string, session string) (string, string, e
 	}
 	output, err := b.outputWithTimeout(ctx, textArgs...)
 	if err != nil {
-		b.cleanup(session)
+		b.closeContext(ctx, session)
 		return "", "", apperrors.NewExtractError(
 			"browser text extraction failed",
 			err.Error(),
@@ -117,7 +125,7 @@ func (b *BrowserFallback) Extract(url string, session string) (string, string, e
 
 	content := strings.TrimSpace(string(output))
 	if content == "" {
-		b.cleanup(session)
+		b.closeContext(ctx, session)
 		return "", "", apperrors.NewExtractError(
 			"browser returned empty content",
 			"page loaded but body text is empty",
@@ -143,16 +151,21 @@ func (b *BrowserFallback) outputWithTimeout(ctx context.Context, args ...string)
 }
 
 // cleanup closes the browser session (best effort).
-func (b *BrowserFallback) cleanup(session string) {
+func (b *BrowserFallback) closeContext(ctx context.Context, session string) {
 	args := []string{"close"}
 	if session != "" {
 		args = append([]string{"--session-name", session}, args...)
 	}
-	cmd := exec.Command(b.agentBrowserPath, args...)
-	_ = cmd.Run()
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	_ = b.runWithTimeout(ctx, args...)
 }
 
-// Close closes the browser session (public API).
+// Close 关闭浏览器会话，清理失败不影响结果。
 func (b *BrowserFallback) Close(session string) {
-	b.cleanup(session)
+	b.CloseContext(context.Background(), session)
+}
+
+func (b *BrowserFallback) CloseContext(ctx context.Context, session string) {
+	b.closeContext(ctx, session)
 }

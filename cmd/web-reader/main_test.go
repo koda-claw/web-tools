@@ -1,6 +1,7 @@
 package webreader
 
 import (
+	"context"
 	jsonpkg "encoding/json"
 	"fmt"
 	"io"
@@ -117,6 +118,28 @@ func TestSelectReaderProvidersAutoKeepsConfiguredChain(t *testing.T) {
 	assert.Equal(t, "bigmodel", selection.providers[1].ID)
 }
 
+func TestDeepSeekReaderRejectsUnsupportedOptions(t *testing.T) {
+	cfg := config.DefaultConfig()
+	input, err := reader.ParseInput("https://example.com/")
+	require.NoError(t, err)
+	selected := provider.Provider{ID: "deepseek", Config: cfg.Providers["deepseek"]}
+
+	for _, opts := range []struct {
+		ua, session, extract string
+		browser              bool
+	}{
+		{browser: true},
+		{session: "work"},
+		{ua: "test"},
+		{extract: extractFull},
+	} {
+		_, err := handleURLInputWithProvider(context.Background(), input, cfg, selected, opts.ua, nil, false, opts.browser, opts.session, opts.extract, formatMarkdown)
+		require.ErrorContains(t, err, "unsupported DeepSeek Fetch options")
+	}
+	_, err = handleProviderURLInput(context.Background(), input, cfg, selected, formatHTML)
+	require.ErrorContains(t, err, "HTML output is unavailable for DeepSeek Fetch")
+}
+
 func TestHandleProviderURLInputMCP(t *testing.T) {
 	t.Setenv("ZHIPU_APIKEY", "test-token")
 	server := newMCPReaderServer(t, `{"title":"Example","url":"https://example.com","content":"Provider body","metadata":{"site":"example"}}`)
@@ -124,7 +147,7 @@ func TestHandleProviderURLInputMCP(t *testing.T) {
 	input, err := reader.ParseInput("https://example.com")
 	require.NoError(t, err)
 
-	result, err := handleProviderURLInput(input, config.DefaultConfig(), provider.Provider{
+	result, err := handleProviderURLInput(context.Background(), input, config.DefaultConfig(), provider.Provider{
 		ID: "bigmodel",
 		Config: config.ProviderConfig{
 			Type:    "mcp",
@@ -177,7 +200,7 @@ func TestHandleURLInputWithProvidersFallsBackFromLowQualityBuiltinToMCP(t *testi
 		},
 	}
 
-	result, err := handleURLInputWithProviders(input, cfg, selection, "", nil, true, false, "", "main", "markdown")
+	result, err := handleURLInputWithProviders(context.Background(), input, cfg, selection, "", nil, true, false, "", "main", "markdown")
 	require.NoError(t, err)
 	assert.Equal(t, "Provider Article", result.Title)
 	assert.Equal(t, "provider:bigmodel", result.ExtractMode)
