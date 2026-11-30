@@ -48,14 +48,28 @@ func TestStatusDoesNotLeakSecret(t *testing.T) {
 	assert.NotContains(t, body, "super-secret-token")
 }
 
-func TestSearchFormIncludesExplicitBuiltinProviders(t *testing.T) {
+func TestGUIUsesProviderCatalogForBothForms(t *testing.T) {
 	data, err := fs.ReadFile(embeddedAssets, "assets/index.html")
 	require.NoError(t, err)
 	html := string(data)
 
-	assert.Contains(t, html, `<option value="bing">bing</option>`)
-	assert.Contains(t, html, `<option value="baidu">baidu</option>`)
-	assert.Contains(t, html, `<option value="sogou">sogou</option>`)
+	assert.Contains(t, html, `data-provider-capability="search"`)
+	assert.Contains(t, html, `data-provider-capability="reader"`)
+	assert.Contains(t, html, `src="/app.js" type="module"`)
+	assert.NotContains(t, html, `<option value="bing">`)
+}
+
+func TestGUIStartsWithWorkbenchAndLinksToOtherViews(t *testing.T) {
+	data, err := fs.ReadFile(embeddedAssets, "assets/index.html")
+	require.NoError(t, err)
+	html := string(data)
+	assert.Contains(t, html, `href="#workbench" data-view-link="workbench" aria-current="page"`)
+	assert.Contains(t, html, `data-console-view="workbench" aria-labelledby="workbench-title">`)
+	for _, view := range []string{"settings", "status"} {
+		assert.Contains(t, html, fmt.Sprintf(`href="#%s" data-view-link="%s"`, view, view))
+		assert.Contains(t, html, fmt.Sprintf(`data-console-view="%s" aria-labelledby="%s-title" hidden>`, view, view))
+	}
+	assert.NotContains(t, html, "cdn.jsdelivr.net") // 指标图表不能阻塞工作台初始化。
 }
 
 func TestProviderAndEnvAPIsWriteConfigWithoutLeakingValue(t *testing.T) {
@@ -515,7 +529,7 @@ func request(t *testing.T, server *Server, method string, path string, payload a
 	if payload != nil {
 		require.NoError(t, json.NewEncoder(&body).Encode(payload))
 	}
-	req := httptest.NewRequest(method, path, &body)
+	req := httptest.NewRequest(method, "http://localhost"+path, &body)
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

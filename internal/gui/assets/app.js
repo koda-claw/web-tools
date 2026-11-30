@@ -1,3 +1,5 @@
+import { createProviderControls } from "./provider-controls.js";
+
 const $ = (id) => document.getElementById(id);
 const UI_STATE_KEY = "web-tools-gui-state-v1";
 const THEME_KEY = "web-tools-theme";
@@ -18,6 +20,25 @@ const state = {
 const messages = {
   en: {
     appTitle: "Local Console",
+    navigation: "Console views",
+    workbench: "Workbench",
+    settings: "Settings",
+    runtimeStatus: "Status",
+    searchRunning: "Searching…",
+    readerRunning: "Reading…",
+    providerSaved: "Provider saved.",
+    envSaved: "Credential saved.",
+    envRestart: "Credential saved. Restart the GUI to reload it. An exported variable still takes precedence.",
+    providerInventory: "Provider status",
+    providerReady: "Locally ready",
+    officialDeepSeek: "Official DeepSeek",
+    gatewaySetup: "New API gateway",
+    gatewaySearchURL: "Search endpoint (optional)",
+    gatewayFetchURL: "Fetch endpoint (optional)",
+    replaceGateway: "Replace existing gateway endpoints",
+    saveGateway: "Save gateway",
+    credentialFor: "Credential for",
+    customCredential: "Custom env key",
     languageLabel: "Language",
     themeLabel: "Theme",
     themeSystem: "System",
@@ -31,15 +52,15 @@ const messages = {
     searchAuto: "Search auto",
     readerFallback: "Reader fallback",
     saveProvider: "Save Provider",
-    envFile: "Env File",
+    envFile: "Credentials",
     key: "Key",
     value: "Value",
     overwrite: "Overwrite",
     saveEnv: "Save Env",
-    searchTest: "Search Test",
+    searchTest: "Web Search",
     query: "Query",
     runSearch: "Run Search",
-    readerTest: "Reader Test",
+    readerTest: "Web Reader",
     runReader: "Run Reader",
     agentGuide: "Agent Guide",
     copy: "Copy",
@@ -59,7 +80,7 @@ const messages = {
     avgDuration: "Avg duration",
     fallback: "Fallback",
     exportJson: "Export JSON",
-    clearState: "Clear State",
+    clearState: "Clear results",
     read: "Read",
     open: "Open",
     copyContent: "Copy content",
@@ -81,6 +102,10 @@ const messages = {
     skillMissing: "skill missing",
     authReady: "auth ready",
     authMissing: "auth missing",
+    providerInvalid: "configuration incomplete",
+    providerLoading: "Loading providers…",
+    providerLoadFailed: "Could not load providers. Refresh to retry.",
+    bigModelSetup: "BigModel Setup",
     readerAutoOn: "reader auto on",
     readerAutoOff: "reader auto off",
     configured: "configured",
@@ -95,6 +120,25 @@ const messages = {
   },
   zh: {
     appTitle: "本地控制台",
+    navigation: "控制台导航",
+    workbench: "工作台",
+    settings: "设置",
+    runtimeStatus: "运行状态",
+    searchRunning: "正在搜索…",
+    readerRunning: "正在读取…",
+    providerSaved: "Provider 已保存。",
+    envSaved: "凭据已保存。",
+    envRestart: "凭据已保存。请重启 GUI 重新加载；Shell 导出的同名变量仍优先。",
+    providerInventory: "Provider 状态",
+    providerReady: "本地配置就绪",
+    officialDeepSeek: "官方 DeepSeek",
+    gatewaySetup: "New API 网关",
+    gatewaySearchURL: "Search 端点（选填）",
+    gatewayFetchURL: "Fetch 端点（选填）",
+    replaceGateway: "替换已有网关端点",
+    saveGateway: "保存网关",
+    credentialFor: "凭据用途",
+    customCredential: "自定义环境变量",
     languageLabel: "语言",
     themeLabel: "主题",
     themeSystem: "跟随系统",
@@ -108,15 +152,15 @@ const messages = {
     searchAuto: "搜索自动链",
     readerFallback: "读取 fallback",
     saveProvider: "保存 Provider",
-    envFile: "Env 文件",
+    envFile: "凭据",
     key: "键",
     value: "值",
     overwrite: "覆盖已有值",
     saveEnv: "保存 Env",
-    searchTest: "搜索测试",
+    searchTest: "网页搜索",
     query: "查询",
     runSearch: "运行搜索",
-    readerTest: "读取测试",
+    readerTest: "网页读取",
     runReader: "运行读取",
     agentGuide: "Agent 指引",
     copy: "复制",
@@ -136,7 +180,7 @@ const messages = {
     avgDuration: "平均耗时",
     fallback: "Fallback",
     exportJson: "导出 JSON",
-    clearState: "清空状态",
+    clearState: "清空结果",
     read: "读取",
     open: "打开",
     copyContent: "复制正文",
@@ -158,6 +202,10 @@ const messages = {
     skillMissing: "skill 缺失",
     authReady: "认证可用",
     authMissing: "认证缺失",
+    providerInvalid: "配置不完整",
+    providerLoading: "正在加载 Provider…",
+    providerLoadFailed: "无法加载 Provider，请刷新重试。",
+    bigModelSetup: "BigModel 配置",
     readerAutoOn: "reader auto 已启用",
     readerAutoOff: "reader auto 未启用",
     configured: "已配置",
@@ -171,6 +219,8 @@ const messages = {
     repair: "修复建议",
   },
 };
+
+const providerControls = createProviderControls(() => api("/api/providers"), t);
 
 function t(key) {
   return messages[state.lang][key] || messages.en[key] || key;
@@ -206,10 +256,17 @@ function applyLanguage() {
   document.querySelectorAll("[data-i18n]").forEach((el) => {
     el.textContent = t(el.dataset.i18n);
   });
+  document.querySelectorAll("[data-i18n-label]").forEach((el) => {
+    el.setAttribute("aria-label", t(el.dataset.i18nLabel));
+  });
+  document.querySelectorAll("[data-feedback-key]").forEach((el) => {
+    el.textContent = t(el.dataset.feedbackKey);
+  });
   $("refresh").title = t("refresh");
   $("reset-metrics").textContent = t("resetMetrics");
   const selector = $("language-select");
   selector.value = state.lang;
+  providerControls.render();
   renderMetrics();
 }
 
@@ -241,12 +298,11 @@ function saveUIState() {
 }
 
 function clearUIState() {
-  localStorage.removeItem(UI_STATE_KEY);
   state.searchResult = null;
   state.readerResult = null;
   $("search-results").innerHTML = "";
   $("reader-result").innerHTML = "";
-  $("output").textContent = "";
+  saveUIState();
 }
 
 function setFormValues(form, values) {
@@ -254,6 +310,10 @@ function setFormValues(form, values) {
     if (key === "value") return;
     const field = form.elements[key];
     if (!field) return;
+    if (field.dataset.providerCapability) {
+      providerControls.restore(field, value);
+      return;
+    }
     if (field.type === "checkbox") {
       field.checked = Boolean(value);
     } else {
@@ -276,23 +336,52 @@ async function api(path, options = {}) {
 }
 
 async function refresh() {
-  const [status, guide, metricsData] = await Promise.all([
-    api("/api/status"),
-    api("/api/agent-guide"),
-    loadMetrics(),
-  ]);
-  state.status = status;
-  state.guide = guide.guide;
-  state.metrics = metricsData.metrics;
-  renderStatus(status);
-  renderGuide(guide.guide);
-  updateReaderProviderOptions(status.setup);
-  renderMetrics();
+  const jobs = [
+    providerControls.refresh(),
+    api("/api/status").then((status) => {
+      state.status = status;
+      renderStatus(status);
+    }),
+    api("/api/agent-guide").then(({ guide }) => {
+      state.guide = guide;
+      renderGuide(guide);
+    }),
+  ];
+  if (!$("view-status").hidden) jobs.push(refreshMetrics());
+  const results = await Promise.allSettled(jobs);
+  const failed = results.find((result) => result.status === "rejected");
+  if (failed) reportDiagnostic(failed.reason);
 }
 
-async function loadMetrics() {
-  const range = encodeURIComponent(state.metricsRange || "24h");
-  return api(`/api/metrics?range=${range}&bucket=auto`);
+let metricsRequest = 0;
+async function refreshMetrics() {
+  const request = ++metricsRequest;
+  const range = encodeURIComponent(state.metricsRange);
+  try {
+    const { metrics } = await api(`/api/metrics?range=${range}&bucket=auto`);
+    if (request !== metricsRequest) return;
+    state.metrics = metrics;
+    setFeedback("status-feedback");
+    renderMetrics();
+  } catch (err) {
+    if (request !== metricsRequest) return;
+    reportDiagnostic(err);
+    setFeedback("status-feedback", err.message, true);
+  }
+}
+
+let chartScriptRequested = false;
+function loadChartLibrary() {
+  if (chartScriptRequested || window.echarts) return;
+  chartScriptRequested = true;
+  const script = document.createElement("script");
+  script.src = "https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js";
+  script.onload = renderMetrics;
+  document.head.append(script);
+}
+
+function reportDiagnostic(err) {
+  $("output").textContent = err.message || String(err);
 }
 
 function renderStatus(data) {
@@ -309,7 +398,6 @@ function renderStatus(data) {
   $("provider-pill").className = `pill ${setup.provider.configured ? "ok" : "warn"}`;
   $("env-pill").textContent = setup.env_file.user_exists ? setup.env_file.user_permission : t("missing");
   $("env-pill").className = `pill ${setup.env_file.user_permission === "ok" ? "ok" : "warn"}`;
-  $("reader-provider-pill").textContent = setup.reader_auto.contains ? "auto+" : "builtin";
 
   $("checks").innerHTML = setup.checks
     .map((check) => {
@@ -323,18 +411,6 @@ function renderStatus(data) {
       </div>`;
     })
     .join("");
-}
-
-function updateReaderProviderOptions(setup) {
-  const select = $("reader-form").elements.provider;
-  const bigmodel = [...select.options].find((option) => option.value === "bigmodel");
-  if (!bigmodel) return;
-  const ready = Boolean(setup.provider.configured && setup.provider.auth_configured);
-  bigmodel.disabled = !ready;
-  bigmodel.textContent = ready ? "bigmodel" : "bigmodel (auth required)";
-  if (select.value === "bigmodel" && !ready) {
-    select.value = "builtin-reader";
-  }
 }
 
 function renderGuide(guide) {
@@ -495,6 +571,7 @@ function renderPersistedResults() {
 }
 
 function renderMetrics() {
+  if ($("view-status").hidden) return;
   const snap = state.metrics;
   syncMetricsRangeControl();
   const cards = $("metric-cards");
@@ -772,9 +849,20 @@ function formJSON(form) {
   return out;
 }
 
-async function submitForm(form, path, transform = (v) => v, onSuccess, onError) {
+function setFeedback(id, text = "", error = false, key = "") {
+  const node = $(id);
+  node.textContent = key ? t(key) : text;
+  node.hidden = !node.textContent;
+  node.classList.toggle("is-error", error);
+  if (key) node.dataset.feedbackKey = key;
+  else delete node.dataset.feedbackKey;
+}
+
+async function submitForm(form, path, { transform = (v) => v, onSuccess, onError, activity } = {}) {
   const button = form.querySelector("button[type='submit']");
+  if (button.disabled) return;
   button.disabled = true;
+  if (activity) setFeedback(activity.id, "", false, activity.key);
   try {
     const data = await api(path, {
       method: "POST",
@@ -783,12 +871,13 @@ async function submitForm(form, path, transform = (v) => v, onSuccess, onError) 
     $("output").textContent = JSON.stringify(redact(data), null, 2);
     if (onSuccess) onSuccess(data);
     saveUIState();
-    await refresh();
+    refreshWithDiagnostics();
   } catch (err) {
-    $("output").textContent = err.message;
+    reportDiagnostic(err);
     if (onError) onError(err);
   } finally {
     button.disabled = false;
+    if (activity) setFeedback(activity.id);
   }
 }
 
@@ -812,7 +901,39 @@ function escapeAttr(value) {
   return escapeHTML(value).replaceAll("`", "&#096;");
 }
 
-$("refresh").addEventListener("click", refresh);
+function refreshWithDiagnostics() {
+  refresh().catch(reportDiagnostic);
+}
+
+const views = [...document.querySelectorAll("[data-console-view]")];
+const viewLinks = [...document.querySelectorAll("[data-view-link]")];
+function showView(moveFocus = false) {
+  const requested = location.hash.slice(1);
+  const view = views.find((entry) => entry.dataset.consoleView === requested) || views[0];
+  for (const entry of views) entry.hidden = entry !== view;
+  for (const link of viewLinks) {
+    if (link.dataset.viewLink === view.dataset.consoleView) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  if (moveFocus) {
+    $(view.getAttribute("aria-labelledby")).focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+  }
+  if (view.dataset.consoleView === "status") {
+    renderMetrics();
+    resizeCharts();
+    loadChartLibrary();
+    if (moveFocus) refreshMetrics();
+  }
+}
+
+function resizeCharts() {
+  if ($("view-status").hidden) return;
+  Object.values(state.charts).forEach((chart) => chart.resize());
+}
+
+window.addEventListener("hashchange", () => showView(true));
+$("refresh").addEventListener("click", refreshWithDiagnostics);
 $("language-select").addEventListener("change", (event) => {
   state.lang = event.target.value === "zh" ? "zh" : "en";
   localStorage.setItem("web-tools-language", state.lang);
@@ -826,9 +947,7 @@ $("theme-select").addEventListener("change", (event) => {
   localStorage.setItem(THEME_KEY, state.theme);
   applyTheme();
 });
-window.addEventListener("resize", () => {
-  Object.values(state.charts).forEach((chart) => chart && chart.resize && chart.resize());
-});
+window.addEventListener("resize", resizeCharts);
 if (window.matchMedia) {
   const colorSchemeQuery = window.matchMedia("(prefers-color-scheme: dark)");
   const onColorSchemeChange = () => {
@@ -842,11 +961,45 @@ if (window.matchMedia) {
 }
 $("provider-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  submitForm(event.currentTarget, "/api/setup/provider");
+  const form = event.currentTarget;
+  setFeedback("provider-feedback");
+  submitForm(form, "/api/setup/provider", {
+    onSuccess: () => setFeedback("provider-feedback", "", false, "providerSaved"),
+    onError: (err) => setFeedback("provider-feedback", err.message, true),
+  });
+});
+$("gateway-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  setFeedback("gateway-feedback");
+  submitForm(form, "/api/setup/gateway", {
+    onSuccess: () => {
+      form.elements.replace.checked = false;
+      setFeedback("gateway-feedback", "", false, "providerSaved");
+    },
+    onError: (err) => setFeedback("gateway-feedback", err.message, true),
+  });
+});
+$("credential-preset").addEventListener("change", (event) => {
+  const { key, value, force } = $("env-form").elements;
+  key.value = event.target.value;
+  key.readOnly = Boolean(key.value);
+  value.value = "";
+  force.checked = false;
+  setFeedback("env-feedback");
 });
 $("env-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  submitForm(event.currentTarget, "/api/env");
+  const form = event.currentTarget;
+  setFeedback("env-feedback");
+  submitForm(form, "/api/env", {
+    onSuccess: (data) => {
+      form.elements.value.value = "";
+      form.elements.force.checked = false;
+      setFeedback("env-feedback", "", false, data.restart_required ? "envRestart" : "envSaved");
+    },
+    onError: (err) => setFeedback("env-feedback", err.message, true),
+  });
 });
 $("search-form").addEventListener("submit", (event) => {
   event.preventDefault();
@@ -862,8 +1015,9 @@ $("search-results").addEventListener("click", (event) => {
   const url = button.dataset.url;
   if (!url) return;
   const readerForm = $("reader-form");
+  if (readerForm.querySelector("button[type='submit']").disabled) return;
   readerForm.elements.url.value = url;
-  saveUIState();
+  $("reader-tool-title").focus();
   submitReader(readerForm);
 });
 $("copy-guide").addEventListener("click", async () => {
@@ -876,38 +1030,36 @@ $("copy-guide").addEventListener("click", async () => {
 });
 $("clear-state").addEventListener("click", clearUIState);
 $("download-diagnostics").addEventListener("click", async () => {
-  const data = await api("/api/diagnostics");
-  const blob = new Blob([JSON.stringify(redact(data), null, 2)], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = "web-tools-diagnostics.json";
-  a.click();
-  URL.revokeObjectURL(url);
+  try {
+    const data = await api("/api/diagnostics");
+    const blob = new Blob([JSON.stringify(redact(data), null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "web-tools-diagnostics.json";
+    a.click();
+    URL.revokeObjectURL(url);
+  } catch (err) {
+    reportDiagnostic(err);
+    setFeedback("status-feedback", err.message, true);
+  }
 });
-$("metrics-range").addEventListener("change", async (event) => {
+$("metrics-range").addEventListener("change", (event) => {
   const input = event.target.closest('input[name="metrics_range"]');
   if (!input) return;
   state.metricsRange = input.value || "24h";
   localStorage.setItem(METRICS_RANGE_KEY, state.metricsRange);
   syncMetricsRangeControl();
-  try {
-    const data = await loadMetrics();
-    state.metrics = data.metrics;
-    renderMetrics();
-  } catch (err) {
-    $("output").textContent = err.message;
-  }
+  refreshMetrics();
 });
 $("reset-metrics").addEventListener("click", async () => {
   if (!window.confirm(t("resetMetricsConfirm"))) return;
   try {
     await api("/api/metrics/reset", { method: "POST", body: "{}" });
-    const data = await loadMetrics();
-    state.metrics = data.metrics;
-    renderMetrics();
+    await refreshMetrics();
   } catch (err) {
-    $("output").textContent = err.message;
+    reportDiagnostic(err);
+    setFeedback("status-feedback", err.message, true);
   }
 });
 
@@ -915,32 +1067,30 @@ applyTheme();
 applyLanguage();
 loadUIState();
 renderPersistedResults();
-refresh().catch((err) => {
-  $("output").textContent = err.message;
-});
+showView();
+refreshWithDiagnostics();
 
 function submitSearch(form) {
-  submitForm(
-    form,
-    "/api/test/search",
-    (data) => ({ ...data, limit: 3 }),
-    (data) => {
+  if (!providerControls.canSubmit(form)) return;
+  submitForm(form, "/api/test/search", {
+    transform: (data) => ({ ...data, limit: 3 }),
+    activity: { id: "search-activity", key: "searchRunning" },
+    onSuccess: (data) => {
       persistSearchResult(data);
       renderSearchResults(data);
     },
-    (err) => renderInlineError("search-results", err),
-  );
+    onError: (err) => renderInlineError("search-results", err),
+  });
 }
 
 function submitReader(form) {
-  submitForm(
-    form,
-    "/api/test/reader",
-    (data) => data,
-    (data) => {
+  if (!providerControls.canSubmit(form)) return;
+  submitForm(form, "/api/test/reader", {
+    activity: { id: "reader-activity", key: "readerRunning" },
+    onSuccess: (data) => {
       persistReaderResult(data);
       renderReaderResult(data);
     },
-    (err) => renderInlineError("reader-result", err),
-  );
+    onError: (err) => renderInlineError("reader-result", err),
+  });
 }

@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- GUI Settings lists local provider readiness and supports saving official DeepSeek credentials and HTTPS New API Search and Fetch endpoints without changing default provider chains.
+
+### Changed
+
+- The local GUI opens with the Search and Reader workbench. Provider settings, credentials and the Agent Guide live under Settings; setup checks, metrics and diagnostics live under Status.
+
+### Fixed
+
+- GUI Search and Reader now list providers from the active configuration, grouped by capability. Options that lack credentials or endpoint configuration are disabled.
+- CLI help distinguishes the default no-key chains from optional providers and includes official DeepSeek and configured New API examples.
+
 ## v1.10.0 - 2026-11-30
 
 ### Added

@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/koda-claw/web-tools/internal/config"
@@ -40,6 +41,7 @@ type Server struct {
 	opts       Options
 	httpServer *http.Server
 	listener   net.Listener
+	settingsMu sync.Mutex
 }
 
 // NewServer creates a GUI server with safe local defaults.
@@ -114,8 +116,10 @@ func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.handleHealth)
 	mux.HandleFunc("GET /api/status", s.handleStatus)
-	mux.HandleFunc("POST /api/setup/provider", s.handleSetupProvider)
-	mux.HandleFunc("POST /api/env", s.handleEnv)
+	mux.HandleFunc("GET /api/providers", s.handleProviders)
+	mux.HandleFunc("POST /api/setup/provider", s.settingsWrite(s.handleSetupProvider))
+	mux.HandleFunc("POST /api/setup/gateway", s.settingsWrite(s.handleSetupGateway))
+	mux.HandleFunc("POST /api/env", s.settingsWrite(s.handleEnv))
 	mux.HandleFunc("POST /api/test/search", s.handleTestSearch)
 	mux.HandleFunc("POST /api/test/reader", s.handleTestReader)
 	mux.HandleFunc("GET /api/metrics", s.handleMetrics)
@@ -191,6 +195,8 @@ func (s *Server) handleSetupProvider(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
 	path := config.UserConfigPath()
 	editable, err := config.LoadEditableConfig(path)
 	if err != nil {
@@ -226,22 +232,27 @@ func (s *Server) handleEnv(w http.ResponseWriter, r *http.Request) {
 	if req.Key == "" {
 		req.Key = "ZHIPU_APIKEY"
 	}
-	if strings.TrimSpace(req.Value) == "" {
-		writeError(w, apperrors.NewInputError("missing env value", "env value cannot be empty", []string{"paste an API key before saving"}))
+	req.Value = strings.TrimSpace(req.Value)
+	if req.Value == "" || strings.ContainsAny(req.Value, "\r\n\x00") {
+		writeError(w, apperrors.NewInputError("invalid env value", "enter a non-empty single-line API key", nil))
 		return
 	}
 	if req.EnvFile == "" {
 		req.EnvFile = config.EnvFilePath()
 	}
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
+	oldValue, wasLoaded := os.LookupEnv(req.Key)
 	if err := config.WriteEnvValue(req.EnvFile, req.Key, req.Value, req.Force); err != nil {
 		writeError(w, apperrors.NewInputError("cannot write env file", err.Error(), []string{"enable overwrite if replacing an existing key"}))
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":       true,
-		"env_file": config.ExpandHome(req.EnvFile),
-		"key":      req.Key,
-		"status":   setupcheck.Run(setupcheck.Options{Version: s.opts.Version, SkillDir: s.opts.SkillDir}),
+		"ok":               true,
+		"env_file":         config.ExpandHome(req.EnvFile),
+		"key":              req.Key,
+		"restart_required": wasLoaded && oldValue != req.Value,
+		"status":           setupcheck.Run(setupcheck.Options{Version: s.opts.Version, SkillDir: s.opts.SkillDir}),
 	})
 }
 

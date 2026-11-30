@@ -120,6 +120,12 @@ func NewSearchWithConfig(cfg config.Config) *Search {
 	}
 }
 
+// HasProviderAdapter 只检查是否有对应的搜索实现，不发请求。
+func (s *Search) HasProviderAdapter(p provider.Provider) bool {
+	engines, _ := enginesForProviders(s.engines, []provider.Provider{p})
+	return len(engines) > 0
+}
+
 // Do performs a search using the requested engine strategy.
 //
 // Engine selection (opts.Engine, falling back to config.DefaultEngine, then "auto"):
